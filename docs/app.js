@@ -36,7 +36,8 @@ const PRESETS = {
 const FIELDS = ['demoYears', 'demoStart', 'demoDrift', 'demoVol', 'demoSeed', 'csvSym', 'provider', 'symbol', 'apikey',
   'preset', 'dte', 'entryWeekday', 'waitDays', 'expiryFriday', 'pt', 'sl', 'closeDte',
   'ivMode', 'hvLookback', 'ivMult', 'ivAdd', 'ivFixed', 'skew', 'r', 'q', 'commission', 'slippage', 'strikeStep',
-  'capital', 'units', 'startDate', 'endDate', 'cashInterest'];
+  'capital', 'units', 'startDate', 'endDate', 'cashInterest',
+  'maxPos', 'entryGap', 'ivrMin', 'ivrMax', 'sizing', 'sizePct', 'marginCheck'];
 
 let legs = PRESETS.csp.legs.map(l => ({ ...l }));
 let src = 'demo';
@@ -67,6 +68,7 @@ function legHTML(L, i) {
 function renderLegs() {
   $('legs').innerHTML = legs.map(legHTML).join('');
   $('stratSum').textContent = describeLegs();
+  updatePreview();
 }
 function describeLegs() {
   return legs.map(L => (L.side > 0 ? '+' : '−') + (L.qty > 1 ? L.qty : '') + (L.kind === 'S' ? 'Aktie' : L.kind)).join(' ');
@@ -118,6 +120,7 @@ function setData(d, persist) {
   st.textContent = `${d.symbol}: ${nf0.format(d.close.length)} Handelstage, ${E.fmtDate(d.dates[0])} bis ${E.fmtDate(d.dates[d.dates.length - 1])}, letzter Kurs ${nf2.format(d.close[d.close.length - 1])}`;
   $('dataSum').textContent = d.symbol;
   if (persist) store.set(DATA_STORE, d);
+  updatePreview();
 }
 function dataError(msg) {
   const st = $('dataStatus'); st.classList.add('err'); st.textContent = msg;
@@ -170,33 +173,45 @@ $('apiBtn').addEventListener('click', async () => {
 });
 
 // ---------- Einstellungen ----------
+const int = (id, min) => Math.max(min, Math.round(num(id)));
 function readCfg() {
   return {
-    capital: num('capital'), units: Math.max(1, Math.round(num('units'))), legs,
-    dte: Math.max(1, Math.round(num('dte'))), expiryFriday: $('expiryFriday').checked,
+    capital: num('capital'), units: int('units', 1), legs,
+    sizing: $('sizing').value, sizePct: num('sizePct'), marginCheck: $('marginCheck').checked,
+    dte: int('dte', 1), expiryFriday: $('expiryFriday').checked,
     closeDte: num('closeDte'), pt: num('pt'), sl: num('sl'),
     waitDays: num('waitDays'), entryWeekday: +$('entryWeekday').value,
-    ivMode: $('ivMode').value, hvLookback: Math.max(2, Math.round(num('hvLookback'))), ivMult: num('ivMult'), ivAdd: num('ivAdd'), ivFixed: num('ivFixed'), skew: num('skew'),
+    maxPos: int('maxPos', 1), entryGap: num('entryGap'), ivrMin: num('ivrMin'), ivrMax: num('ivrMax') || 100,
+    ivMode: $('ivMode').value, hvLookback: int('hvLookback', 2), ivMult: num('ivMult'), ivAdd: num('ivAdd'), ivFixed: num('ivFixed'), skew: num('skew'),
     r: num('r'), q: num('q'), commission: num('commission'), slippage: num('slippage'), strikeStep: num('strikeStep'),
     cashInterest: $('cashInterest').checked, startDate: $('startDate').value, endDate: $('endDate').value
   };
 }
 function summarize() {
-  $('exitSum').textContent = `${num('dte')} T · ${num('pt') ? num('pt') + ' %' : '–'} / ${num('sl') ? num('sl') + ' %' : '–'}`;
+  $('exitSum').textContent = `${num('dte')} T · ${num('pt') ? num('pt') + ' %' : '–'} / ${num('sl') ? num('sl') + ' %' : '–'}${int('maxPos', 1) > 1 ? ' · ' + int('maxPos', 1) + ' Pos.' : ''}`;
   const iv = $('ivMode').value === 'hv' ? `HV×${$('ivMult').value}` : `IV ${$('ivFixed').value} %`;
   $('volSum').textContent = iv;
   $('capSum').textContent = money(num('capital'));
   document.querySelectorAll('[data-iv]').forEach(l => { l.hidden = l.dataset.iv !== $('ivMode').value; });
+  document.querySelectorAll('[data-size]').forEach(l => { l.hidden = l.dataset.size !== $('sizing').value; });
 }
 function save() {
   const s = { src, legs };
   for (const f of FIELDS) { const el = $(f); s[f] = el.type === 'checkbox' ? el.checked : el.value; }
   store.set(STORE, s);
 }
+function applyFields(s) {
+  for (const f of FIELDS) {
+    if (!(f in s)) continue;
+    const el = $(f);
+    if (el.type === 'checkbox') el.checked = !!s[f];
+    else el.value = typeof s[f] === 'number' ? String(s[f]).replace('.', ',') : s[f];
+  }
+}
 function load() {
   const s = store.get(STORE);
   if (s) {
-    for (const f of FIELDS) { const el = $(f); if (f in s) { if (el.type === 'checkbox') el.checked = s[f]; else el.value = s[f]; } }
+    applyFields(s);
     if (Array.isArray(s.legs) && s.legs.length) legs = s.legs;
     if (s.src) src = s.src;
   }
@@ -204,7 +219,117 @@ function load() {
   const d = store.get(DATA_STORE);
   if (d && d.dates && d.close) setData(d, false); else makeDemo();
 }
-document.querySelector('#cfg').addEventListener('change', (e) => { if (!e.target.closest('#legs')) { summarize(); save(); } });
+document.querySelector('#cfg').addEventListener('change', (e) => { if (!e.target.closest('#legs') && !e.target.closest('#cfgIn')) { summarize(); save(); updatePreview(); } });
+
+// ---------- Auszahlungsprofil ----------
+function updatePreview() {
+  const svg = $('poSvg'), info = $('poInfo');
+  if (!svg || !data) return;
+  let pv;
+  try { pv = E.preview(data, readCfg()); }
+  catch (e) { svg.innerHTML = ''; info.textContent = e.message; return; }
+  const W = svg.clientWidth || 320, H = 180, L = 52, R = 8, T = 8, B = 20;
+  const c = pv.curve;
+  const ys = c.flatMap(p => [p.expiry, p.mid]);
+  let lo = Math.min(0, ...ys), hi = Math.max(0, ...ys);
+  const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+  const x0 = c[0].x, x1 = c[c.length - 1].x;
+  const X = (v) => L + (W - L - R) * (v - x0) / (x1 - x0);
+  const Y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const line = (k) => c.map((p, i) => (i ? 'L' : 'M') + X(p.x).toFixed(1) + ' ' + Y(p[k]).toFixed(1)).join('');
+  const xt = [x0, pv.S, x1].map(v => `<text x="${X(v)}" y="${H - 4}" text-anchor="${v === x0 ? 'start' : v === x1 ? 'end' : 'middle'}">${nf0.format(v)}</text>`).join('');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = `<line x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)"/>` +
+    `<text x="${L - 6}" y="${Y(hi - pad) + 4}" text-anchor="end">${money(hi - pad)}</text><text x="${L - 6}" y="${Y(lo + pad) + 4}" text-anchor="end">${money(lo + pad)}</text>` +
+    `<line x1="${X(pv.S)}" x2="${X(pv.S)}" y1="${T}" y2="${H - B}" stroke="var(--ink)" stroke-dasharray="3 3" opacity=".5"/>` +
+    pv.legs.filter(l => l.K != null).map(l => `<line x1="${X(l.K)}" x2="${X(l.K)}" y1="${H - B - 6}" y2="${H - B}" stroke="var(--ink)"/>`).join('') +
+    `<path d="${line('mid')}" fill="none" stroke="var(--mute)" stroke-dasharray="4 3" stroke-width="1.5"/>` +
+    `<path d="${line('expiry')}" fill="none" stroke="var(--acc)" stroke-width="2.2"/>` + xt;
+  const inf = (v, s) => isFinite(v) ? money(v) : s;
+  info.textContent = `Beispiel ${pv.date}: Kurs ${nf2.format(pv.S)}, IV ${pct(pv.sigma)}, ${pv.dte} Tage · Strikes ${strikesText(pv)} · ` +
+    `Prämie ${signed(pv.premium, money)} · max. Gewinn ${inf(pv.maxProfit, 'unbegrenzt')} · max. Verlust ${inf(pv.maxLoss, 'unbegrenzt')} · ` +
+    `Breakeven ${pv.breakevens.map(v => nf2.format(v)).join(' / ') || '–'} · Kapitalbedarf ${money(pv.margin)} je Einheit`;
+}
+
+// ---------- Austausch mit dem Chat ----------
+const SHARE = FIELDS.filter(f => !['demoYears', 'demoStart', 'demoDrift', 'demoVol', 'demoSeed', 'csvSym', 'provider', 'symbol', 'apikey'].includes(f));
+function cfgExport() {
+  const o = { format: 'optbt-1' };
+  const c = readCfg();
+  for (const f of SHARE) o[f] = f in c ? c[f] : $(f).value;
+  o.legs = legs.map(L => L.kind === 'S' ? { kind: 'S', side: L.side, qty: L.qty } : { kind: L.kind, side: L.side, qty: L.qty, mode: L.mode, value: L.value, ...(L.mode === 'width' ? { ref: L.ref } : {}) });
+  return o;
+}
+async function copyText(text, msgEl) {
+  try { await navigator.clipboard.writeText(text); msgEl.textContent = 'Kopiert – jetzt im Chat einfügen.'; }
+  catch (e) {
+    msgEl.textContent = 'Automatisches Kopieren nicht erlaubt – Text unten markieren und kopieren.';
+    let ta = msgEl.nextElementSibling;
+    if (!ta || ta.tagName !== 'TEXTAREA') { ta = document.createElement('textarea'); ta.rows = 8; ta.readOnly = true; msgEl.after(ta); }
+    ta.value = text; ta.focus(); ta.select();
+  }
+}
+$('cfgCopy').addEventListener('click', () => copyText(JSON.stringify(cfgExport(), null, 1), $('xStatus')));
+$('cfgApply').addEventListener('click', () => {
+  const msg = $('xStatus');
+  try {
+    const raw = $('cfgIn').value;
+    const m = raw.match(/\{[\s\S]*\}/);
+    if (!m) throw new Error('Kein JSON-Block gefunden.');
+    const o = JSON.parse(m[0]);
+    if (o.legs != null) {
+      if (!Array.isArray(o.legs) || !o.legs.length) throw new Error('"legs" muss eine Liste mit mindestens einem Bein sein.');
+      o.legs.forEach((L, i) => {
+        if (!['C', 'P', 'S'].includes(L.kind)) throw new Error(`Bein ${i + 1}: kind muss C, P oder S sein.`);
+        if (![1, -1].includes(L.side)) throw new Error(`Bein ${i + 1}: side muss 1 (Long) oder -1 (Short) sein.`);
+        if (L.kind !== 'S' && !['delta', 'pct', 'width'].includes(L.mode)) throw new Error(`Bein ${i + 1}: mode muss delta, pct oder width sein.`);
+      });
+      legs = o.legs.map(L => ({ qty: 1, ref: 1, value: 0, ...L }));
+    }
+    const known = Object.keys(o).filter(k => SHARE.includes(k) || k === 'legs' || k === 'format');
+    const unknown = Object.keys(o).filter(k => !known.includes(k));
+    applyFields(o);
+    if (o.legs && !o.preset) $('preset').value = 'custom';
+    renderLegs(); summarize(); save(); updatePreview();
+    msg.textContent = `Übernommen (${known.length - (o.format ? 1 : 0)} Werte).` + (unknown.length ? ' Unbekannt und ignoriert: ' + unknown.join(', ') : '');
+  } catch (e) { msg.textContent = 'Fehler: ' + e.message; }
+});
+
+function resultText() {
+  const r = result, s = r.stats, b = s.bench, c = r.cfg;
+  const f2 = (v) => isFinite(v) ? v.toFixed(2) : '–';
+  const p1 = (v) => isFinite(v) ? (v * 100).toFixed(1) + ' %' : '–';
+  const yb = new Map(b.years.map(y => [y.year, y.ret]));
+  return [
+    'OPTBT-ERGEBNIS',
+    `Daten: ${data.symbol}${data.symbol === 'DEMO' ? ' (simuliert)' : ''}, ${E.fmtDate(r.dates[0])} bis ${E.fmtDate(r.dates[r.dates.length - 1])}, ${r.dates.length} Handelstage`,
+    `Strategie: ${(PRESETS[$('preset').value] || { name: 'Eigene' }).name} (${describeLegs()})`,
+    'Einstellungen: ' + JSON.stringify(cfgExport()),
+    '',
+    `Rendite p.a.: ${p1(s.cagr)} (Halten: ${p1(b.cagr)}) | gesamt ${p1(s.totalReturn)}`,
+    `Max. Drawdown: ${p1(s.maxDD)} (Halten: ${p1(b.maxDD)}) | Sharpe ${f2(s.sharpe)} (Halten ${f2(b.sharpe)}) | Calmar ${f2(s.calmar)}`,
+    `Trades: ${s.trades} | Trefferquote ${p1(s.winRate)} | Ø Gewinn ${f2(s.avgWin)} | Ø Verlust ${f2(s.avgLoss)} | Profit-Faktor ${f2(s.profitFactor)}`,
+    `Bester/schlechtester Trade: ${f2(s.bestTrade)} / ${f2(s.worstTrade)} | längste Verlustserie ${s.lossStreak} | Ø Haltedauer ${f2(s.avgDays)} Tage`,
+    `Max. Kapitalbedarf: ${p1(s.maxMarginPct)} des Kapitals | Ø offene Positionen ${f2(s.avgOpen)} | übersprungen: ${s.skippedMargin} (Kapital), ${s.skippedIvr} (IV-Rang) | Gebühren ${f2(s.fees)}`,
+    'Ausstiegsgründe: ' + Object.entries(s.reasons).map(([k, v]) => `${k} ${v}`).join(', '),
+    'Jahresrenditen (Strategie / Halten): ' + s.years.map(y => `${y.year}: ${p1(y.ret)} / ${p1(yb.get(y.year))}`).join('; '),
+    `Hinweis: Optionspreise modelliert (Black-Scholes, IV-Modell ${c.ivMode === 'hv' ? 'HV×' + c.ivMult + '+' + c.ivAdd : 'fest ' + c.ivFixed} %, Skew ${c.skew}).`
+  ].join('\n');
+}
+
+// ---------- Vergleich ----------
+const CMP_STORE = 'optbt.cmp.v1';
+let compare = store.get(CMP_STORE);
+function keepCompare() {
+  const s = result.stats;
+  compare = {
+    label: `${(PRESETS[$('preset').value] || { name: 'Eigene' }).name} (${describeLegs()}, ${result.cfg.dte} T)`,
+    capital: result.cfg.capital, dates: result.dates, equity: result.equity.map(v => Math.round(v)),
+    stats: { cagr: s.cagr, maxDD: s.maxDD, sharpe: s.sharpe, calmar: s.calmar, winRate: s.winRate, trades: s.trades, profitFactor: s.profitFactor, worstTrade: s.worstTrade }
+  };
+  store.set(CMP_STORE, compare);
+  render();
+}
 
 // ---------- Ergebnis ----------
 function strikesText(t) {
@@ -217,51 +342,78 @@ function render() {
   const head = isFinite(s.cagr)
     ? `${name}: ${signed(s.cagr, pct)} p.a. – ${better ? 'besser' : 'schwächer'} als Kaufen & Halten (${signed(b.cagr, pct)})`
     : `${name}: Kapital aufgebraucht`;
-  const reasons = {};
-  r.trades.forEach(t => { reasons[t.reason] = (reasons[t.reason] || 0) + 1; });
+  const reasons = s.reasons;
   const maxR = Math.max(1, ...Object.values(reasons));
+  const f2 = (v) => isFinite(v) ? nf2.format(v) : '–';
   const kpi = (label, val, c, sub) => `<div class="kpi"><span>${label}</span><b class="${c || ''}">${val}</b>${sub ? `<i>${sub}</i>` : ''}</div>`;
+  const yb = new Map(b.years.map(y => [y.year, y.ret]));
+  const cs = compare && compare.stats;
+  const cmpRow = (label, a, c, fmt, higherBetter) => {
+    const win = isFinite(a) && isFinite(c) && a !== c ? ((a > c) === higherBetter ? 'cur' : 'cmp') : '';
+    return `<tr><td>${label}</td><td class="n${win === 'cmp' ? ' pos' : ''}">${fmt(c)}</td><td class="n${win === 'cur' ? ' pos' : ''}">${fmt(a)}</td></tr>`;
+  };
   $('out').innerHTML = `
     <h2>${esc(head)}</h2>
-    <p class="sub">${esc(data.symbol)} · ${E.fmtDate(r.dates[0])} bis ${E.fmtDate(r.dates[r.dates.length - 1])} · ${esc(describeLegs())} · ${r.cfg.dte} Tage Laufzeit</p>
+    <p class="sub">${esc(data.symbol)} · ${E.fmtDate(r.dates[0])} bis ${E.fmtDate(r.dates[r.dates.length - 1])} · ${esc(describeLegs())} · ${r.cfg.dte} Tage Laufzeit${r.cfg.maxPos > 1 ? ' · bis ' + r.cfg.maxPos + ' Positionen' : ''}</p>
+    <div class="tools"><button type="button" class="pri" id="copyRes">Ergebnis für Chat kopieren</button><button type="button" id="keepCmp">Als Vergleich merken</button><span id="resMsg" class="note" role="status"></span></div>
     <div class="kpis">
       ${kpi('Endkapital', money(s.final), cls(s.totalReturn), signed(s.totalReturn, pct) + ' gesamt')}
       ${kpi('Max. Drawdown', pct(-s.maxDD), 'neg', 'Halten: ' + pct(-b.maxDD))}
-      ${kpi('Sharpe', isFinite(s.sharpe) ? nf2.format(s.sharpe) : '–', '', 'Halten: ' + (isFinite(b.sharpe) ? nf2.format(b.sharpe) : '–'))}
+      ${kpi('Sharpe', f2(s.sharpe), '', 'Halten: ' + f2(b.sharpe))}
+      ${kpi('Calmar', f2(s.calmar), '', 'Halten: ' + f2(b.calmar))}
       ${kpi('Trefferquote', pct(s.winRate), '', nf0.format(s.trades) + ' Trades')}
-      ${kpi('Ø Gewinn / Verlust', money(s.avgWin) + ' / ' + money(s.avgLoss), '', 'Profit-Faktor ' + (isFinite(s.profitFactor) ? nf2.format(s.profitFactor) : '–'))}
-      ${kpi('Schlechtester Trade', money(s.worstTrade), 'neg', 'Gebühren ' + money(s.fees) + ' · Ø ' + nf0.format(s.avgDays || 0) + ' Tage')}
+      ${kpi('Ø Gewinn / Verlust', money(s.avgWin) + ' / ' + money(s.avgLoss), '', 'Profit-Faktor ' + f2(s.profitFactor))}
+      ${kpi('Schlechtester Trade', money(s.worstTrade), 'neg', 'Verlustserie max. ' + s.lossStreak + ' Trades')}
+      ${kpi('Kapitalbedarf max.', pct(s.maxMarginPct), '', 'Ø ' + f2(s.avgOpen) + ' Pos. offen' + (s.skippedMargin ? ' · ' + s.skippedMargin + '× zu wenig Kapital' : ''))}
     </div>
+    ${s.skippedIvr ? `<p class="note">${nf0.format(s.skippedIvr)} mögliche Einstiegstage wegen IV-Rang-Filter ausgelassen. Gebühren gesamt ${money(s.fees)}.</p>` : `<p class="note">Gebühren gesamt ${money(s.fees)} · Ø Haltedauer ${nf0.format(s.avgDays || 0)} Tage.</p>`}
     <div class="chart" id="chart"><svg id="eqSvg" height="260" aria-label="Kapitalkurve"></svg><svg id="ddSvg" height="90" aria-label="Drawdown"></svg><div id="tip"></div></div>
-    <div class="legend"><span style="--c:var(--acc)">Strategie</span><span style="--c:var(--bench)">Kaufen &amp; Halten ${esc(data.symbol)}</span><span style="--c:var(--neg)">Drawdown Strategie</span></div>
+    <div class="legend"><span style="--c:var(--acc)">Strategie</span><span style="--c:var(--bench)">Kaufen &amp; Halten ${esc(data.symbol)}</span>${compare ? '<span style="--c:var(--cmp)">Vergleich</span>' : ''}<span style="--c:var(--neg)">Drawdown Strategie</span></div>
+    ${compare ? `<h3>Vergleich</h3>
+    <table class="cmp"><thead><tr><th>Kennzahl</th><th>Gemerkt: ${esc(compare.label)}</th><th>Aktuell</th></tr></thead><tbody>
+      ${cmpRow('Rendite p.a.', s.cagr, cs.cagr, pct, true)}
+      ${cmpRow('Max. Drawdown', -s.maxDD, -cs.maxDD, pct, true)}
+      ${cmpRow('Sharpe', s.sharpe, cs.sharpe, f2, true)}
+      ${cmpRow('Calmar', s.calmar, cs.calmar, f2, true)}
+      ${cmpRow('Trefferquote', s.winRate, cs.winRate, pct, true)}
+      ${cmpRow('Profit-Faktor', s.profitFactor, cs.profitFactor, f2, true)}
+      ${cmpRow('Schlechtester Trade', s.worstTrade, cs.worstTrade, money, true)}
+      ${cmpRow('Trades', s.trades, cs.trades, money, true)}
+    </tbody></table>
+    <div class="tools"><button type="button" id="dropCmp">Vergleich entfernen</button></div>` : ''}
+    <h3>Jahresrenditen</h3>
+    <table class="yrs"><thead><tr><th>Jahr</th><th>Strategie</th><th>Halten</th></tr></thead><tbody>
+      ${s.years.map(y => `<tr><td>${y.year}</td><td class="n ${cls(y.ret)}">${signed(y.ret, pct)}</td><td class="n ${cls(yb.get(y.year))}">${signed(yb.get(y.year), pct)}</td></tr>`).join('')}
+    </tbody></table>
     <h3>Ausstiegsgründe</h3>
     <div class="bars">${Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="bar"><span>${esc(k)}</span><div style="width:${v / maxR * 100}%"></div><span>${v}</span></div>`).join('')}</div>
     <h3>Trades</h3>
     <div class="tools"><button type="button" id="copyCsv">Trades als CSV kopieren</button><span id="copyMsg" class="note" role="status"></span></div>
     <table class="stack"><thead><tr><th>Einstieg</th><th>Ausstieg</th><th>Strikes</th><th>Kurs</th><th>Prämie</th><th>Ergebnis</th><th>Grund</th></tr></thead><tbody id="tbody"></tbody></table>
     <div class="tools"><button type="button" id="more" hidden>Weitere Trades zeigen</button></div>
-    <p class="note">Optionspreise sind modelliert (Black-Scholes, IV aus historischer Volatilität), keine echten Marktpreise. Margin, vorzeitige Ausübung und Dividendensprünge werden nicht berücksichtigt.</p>`;
+    <p class="note">Optionspreise sind modelliert (Black-Scholes, IV aus historischer Volatilität), keine echten Marktpreise. Kapitalbedarf ist eine Schätzung; vorzeitige Ausübung und Dividendensprünge werden nicht berücksichtigt.</p>`;
   shown = 30;
   renderTrades();
   $('more').addEventListener('click', () => { shown += 100; renderTrades(); });
   $('copyCsv').addEventListener('click', copyCsv);
+  $('copyRes').addEventListener('click', () => copyText(resultText(), $('resMsg')));
+  $('keepCmp').addEventListener('click', keepCompare);
+  if ($('dropCmp')) $('dropCmp').addEventListener('click', () => { compare = null; try { localStorage.removeItem(CMP_STORE); } catch (e) { /* egal */ } render(); });
   drawCharts();
 }
 function renderTrades() {
   const ts = result.trades.slice().reverse().slice(0, shown);
   $('tbody').innerHTML = ts.map(t => `<tr>
-    <td>${t.entry}</td><td>${t.exit} <span class="note">(${t.days} T)</span></td><td>${esc(strikesText(t))}</td>
+    <td>${t.entry}</td><td>${t.exit} <span class="note">(${t.days} T)</span></td><td>${t.units > 1 ? t.units + '× ' : ''}${esc(strikesText(t))}</td>
     <td class="n">${nf2.format(t.Sentry)} → ${nf2.format(t.Sexit)}</td>
     <td class="n">${t.premium >= 0 ? '+' : ''}${money(t.premium)}</td>
     <td class="n ${cls(t.pnl)}">${t.pnl > 0 ? '+' : ''}${money(t.pnl)}</td><td>${esc(t.reason)}</td></tr>`).join('');
   $('more').hidden = shown >= result.trades.length;
 }
-async function copyCsv() {
-  const rows = [['Einstieg', 'Ausstieg', 'Verfall', 'Tage', 'Kurs_Einstieg', 'Kurs_Ausstieg', 'IV', 'Strikes', 'Praemie', 'Ergebnis', 'Grund']];
-  for (const t of result.trades) rows.push([t.entry, t.exit, t.expiry, t.days, t.Sentry, t.Sexit, t.iv.toFixed(4), strikesText(t), t.premium.toFixed(2), t.pnl.toFixed(2), t.reason]);
-  const csv = rows.map(r => r.join(';')).join('\n');
-  try { await navigator.clipboard.writeText(csv); $('copyMsg').textContent = 'Kopiert.'; }
-  catch (e) { $('copyMsg').textContent = 'Kopieren nicht erlaubt.'; }
+function copyCsv() {
+  const rows = [['Einstieg', 'Ausstieg', 'Verfall', 'Tage', 'Einheiten', 'Kurs_Einstieg', 'Kurs_Ausstieg', 'IV', 'Strikes', 'Praemie', 'Kapitalbedarf', 'Ergebnis', 'Grund']];
+  for (const t of result.trades) rows.push([t.entry, t.exit, t.expiry, t.days, t.units, t.Sentry, t.Sexit, t.iv.toFixed(4), strikesText(t), t.premium.toFixed(2), t.margin.toFixed(0), t.pnl.toFixed(2), t.reason]);
+  copyText(rows.map(r => r.join(';')).join('\n'), $('copyMsg'));
 }
 
 // ---------- Diagramme ----------
@@ -271,7 +423,14 @@ function drawCharts() {
   const W = eqSvg.clientWidth || 320, H = 260, H2 = 90, L = 52, R = 8, T = 10, B = 22;
   const { dates, equity, bench } = result;
   const n = dates.length;
-  const lo = Math.min(...equity, ...bench), hi = Math.max(...equity, ...bench);
+  let cmp = null;
+  if (compare && compare.dates) {
+    const m = new Map(compare.dates.map((t, k) => [t, compare.equity[k] * result.cfg.capital / compare.capital]));
+    cmp = dates.map(t => m.get(t));
+    if (!cmp.some(v => v != null)) cmp = null;
+  }
+  const cv = cmp ? cmp.filter(v => v != null) : [];
+  const lo = Math.min(...equity, ...bench, ...cv), hi = Math.max(...equity, ...bench, ...cv);
   const pad = (hi - lo) * 0.05 || 1;
   const y0 = lo - pad, y1 = hi + pad;
   const x = (i) => L + (W - L - R) * i / Math.max(1, n - 1);
@@ -293,6 +452,7 @@ function drawCharts() {
   eqSvg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   eqSvg.innerHTML = grid + xt +
     `<path d="${path(bench, y)}" fill="none" stroke="var(--bench)" stroke-width="1.5"/>` +
+    (cmp ? `<path d="${cmp.map((v, i) => v == null || i % step ? '' : (i && cmp[i - step] != null ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join('')}" fill="none" stroke="var(--cmp)" stroke-width="1.6" stroke-dasharray="5 3"/>` : '') +
     `<path d="${path(equity, y)}" fill="none" stroke="var(--acc)" stroke-width="2.2"/>` +
     `<line id="cross" y1="${T}" y2="${H2 + H}" stroke="var(--ink)" stroke-width="1" opacity="0"/>`;
   // Drawdown
@@ -312,15 +472,16 @@ function drawCharts() {
     const cx = x(i);
     for (const id of ['cross', 'cross2']) { const c = $(id); c.setAttribute('x1', cx); c.setAttribute('x2', cx); c.setAttribute('opacity', '.4'); }
     tip.style.display = 'block';
-    tip.innerHTML = `${E.fmtDate(dates[i])}<br><b style="color:var(--acc)">${money(equity[i])}</b> · <span style="color:var(--bench)">${money(bench[i])}</span> · <span class="neg">${pct(dd[i])}</span>`;
+    tip.innerHTML = `${E.fmtDate(dates[i])}<br><b style="color:var(--acc)">${money(equity[i])}</b> · <span style="color:var(--bench)">${money(bench[i])}</span>${cmp && cmp[i] != null ? ` · <span style="color:var(--cmp)">${money(cmp[i])}</span>` : ''} · <span class="neg">${pct(dd[i])}</span>`;
     const left = cx * rect.width / W;
     tip.style.left = Math.min(rect.width - tip.offsetWidth, Math.max(0, left - tip.offsetWidth / 2)) + 'px';
   };
   const leave = () => { tip.style.display = 'none'; ['cross', 'cross2'].forEach(id => $(id) && $(id).setAttribute('opacity', 0)); };
   box.onpointermove = move; box.onpointerdown = move; box.onpointerleave = leave; box.onpointercancel = leave;
 }
-const chartRO = new ResizeObserver(() => { if (result) drawCharts(); });
+const chartRO = new ResizeObserver(() => { if (result) drawCharts(); updatePreview(); });
 chartRO.observe($('out'));
+document.querySelectorAll('details').forEach(d => d.addEventListener('toggle', updatePreview));
 
 // ---------- Start ----------
 $('runBtn').addEventListener('click', () => {
@@ -330,7 +491,12 @@ $('runBtn').addEventListener('click', () => {
   setTimeout(() => {
     try {
       result = E.backtest(data, readCfg());
-      if (!result.trades.length) throw new Error('Keine Trades im Zeitraum – Zeitraum oder Einstiegsregeln prüfen.');
+      if (!result.trades.length) {
+        const st = result.stats, why = [];
+        if (st.skippedMargin) why.push(`${st.skippedMargin}× reichte das Kapital nicht (Kapitalbedarf je Einheit siehe Auszahlungsprofil – Startkapital oder „% vom Kapital“ erhöhen)`);
+        if (st.skippedIvr) why.push(`${st.skippedIvr} Tage durch den IV-Rang-Filter ausgeschlossen`);
+        throw new Error('Keine Trades im Zeitraum. ' + (why.length ? 'Grund: ' + why.join('; ') + '.' : 'Zeitraum oder Einstiegsregeln prüfen.'));
+      }
       render();
       if (window.matchMedia('(max-width: 899px)').matches) $('out').scrollIntoView({ behavior: 'smooth' });
     } catch (e) {

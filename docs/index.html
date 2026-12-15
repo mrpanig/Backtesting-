@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0b10,#e8ebf7);--mute:light-dark(#5a5f73,#99a0bb);--zone:light-dark(#eef2ff,#131a33);--line:light-dark(#d5dcf5,#24305a);--blue:#1240e0;--acc:light-dark(#1240e0,#7d9bff);--pos:light-dark(#0a7a45,#4fd39a);--neg:light-dark(#c4262e,#ff7a80);--bench:light-dark(#9aa1b8,#5d6687)}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0b10,#e8ebf7);--mute:light-dark(#5a5f73,#99a0bb);--zone:light-dark(#eef2ff,#131a33);--line:light-dark(#d5dcf5,#24305a);--blue:#1240e0;--acc:light-dark(#1240e0,#7d9bff);--pos:light-dark(#0a7a45,#4fd39a);--neg:light-dark(#c4262e,#ff7a80);--bench:light-dark(#9aa1b8,#5d6687);--cmp:light-dark(#b5179e,#f27fd6)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -74,6 +74,10 @@ td.n{text-align:end;font-variant-numeric:tabular-nums}
 .bars{display:grid;gap:6px;margin-top:8px}
 .bar{display:grid;grid-template-columns:8.5em minmax(0,1fr) 3.5em;gap:8px;align-items:center;font-size:14px}
 .bar div{height:14px;background:var(--acc);border-radius:3px}
+textarea{width:100%;font:14px ui-monospace,Menlo,monospace;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+h3.mini{font-size:15px;margin:8px 0 0}
+#poSvg{display:block;width:100%}#poSvg text{fill:var(--mute);font:12px Inter,sans-serif}
+.cmp td.n,.yrs td.n{white-space:nowrap}
 .tools{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 .empty{padding:40px 0;color:var(--mute)}
 .empty b{display:block;font:600 24px "Space Grotesk",Inter,sans-serif;color:var(--ink);margin-bottom:6px}
@@ -145,6 +149,12 @@ td.n{text-align:end;font-variant-numeric:tabular-nums}
     <div id="legs" class="body" style="padding:0"></div>
     <button type="button" id="addLeg">+ Bein hinzufügen</button>
     <p class="note">Strike per Delta (z. B. 0,30), in % zum Kurs (+5 = 5 % darüber) oder als Abstand in Punkten zu einem anderen Bein (−10 = 10 Punkte tiefer).</p>
+    <div id="payoff">
+      <h3 class="mini">Auszahlungsprofil</h3>
+      <svg id="poSvg" height="180" aria-label="Auszahlungsprofil"></svg>
+      <div class="legend"><span style="--c:var(--acc)">bei Verfall</span><span style="--c:var(--mute)">zur halben Laufzeit</span></div>
+      <p id="poInfo" class="note"></p>
+    </div>
   </div>
 </details>
 
@@ -162,6 +172,13 @@ td.n{text-align:end;font-variant-numeric:tabular-nums}
       <label>Stop-Loss % der Prämie<input id="sl" inputmode="decimal" value="200"></label>
       <label>Schließen bei DTE ≤<input id="closeDte" inputmode="numeric" value="21"></label>
     </div>
+    <div class="row">
+      <label>Max. gleichzeitige Positionen<input id="maxPos" inputmode="numeric" value="1"></label>
+      <label>Mind. Tage zwischen Einstiegen<input id="entryGap" inputmode="numeric" value="0"></label>
+      <label>IV-Rang min.<input id="ivrMin" inputmode="numeric" value="0"></label>
+      <label>IV-Rang max.<input id="ivrMax" inputmode="numeric" value="100"></label>
+    </div>
+    <p class="note">IV-Rang 0–100: Lage der heutigen IV zwischen Tief und Hoch der letzten 12 Monate (nur bei IV aus hist. Vola). Z. B. min. 50 = nur verkaufen, wenn Optionen relativ teuer sind.</p>
     <p class="note">0 = Regel aus. Gewinn/Verlust wird relativ zur bei Eröffnung gezahlten bzw. erhaltenen Prämie gemessen.</p>
   </div>
 </details>
@@ -193,12 +210,25 @@ td.n{text-align:end;font-variant-numeric:tabular-nums}
   <div class="body">
     <div class="row">
       <label>Startkapital<input id="capital" inputmode="decimal" value="100000"></label>
-      <label>Anzahl Positionen<input id="units" inputmode="numeric" value="1"></label>
+      <label>Positionsgröße<select id="sizing"><option value="fixed">feste Anzahl</option><option value="pct">% vom Kapital</option></select></label>
+      <label data-size="fixed">Einheiten je Position<input id="units" inputmode="numeric" value="1"></label>
+      <label data-size="pct" hidden>Kapitalbedarf % je Position<input id="sizePct" inputmode="decimal" value="20"></label>
       <label>Von<input id="startDate" type="date"></label>
       <label>Bis<input id="endDate" type="date"></label>
     </div>
     <label class="chk"><input type="checkbox" id="cashInterest" checked> Zins auf freies Kapital (z. B. Geldmarkt)</label>
-    <p class="note">Eine Position = die Beine oben, je Bein × Anzahl Kontrakte (1 Kontrakt = 100 Aktien). Margin wird nicht geprüft.</p>
+    <label class="chk"><input type="checkbox" id="marginCheck" checked> Nur einsteigen, wenn das Kapital reicht</label>
+    <p class="note">Eine Einheit = die Beine oben (1 Kontrakt = 100 Aktien). Kapitalbedarf = maximaler Verlust bei Verfall; Short Puts voll gedeckt, ungedeckte Calls mit 25 % Kursanstieg geschätzt.</p>
+  </div>
+</details>
+<details>
+  <summary>Austausch mit dem Chat</summary>
+  <div class="body">
+    <p class="note">Einstellungen als Text kopieren und in den Strategie-Chat einfügen, oder vom Chat vorgeschlagene Einstellungen hier einfügen.</p>
+    <div class="tools"><button type="button" id="cfgCopy">Einstellungen kopieren</button></div>
+    <label>Einstellungen einfügen<textarea id="cfgIn" rows="5" placeholder='{"format":"optbt-1", ...}'></textarea></label>
+    <div class="tools"><button type="button" id="cfgApply">Übernehmen</button></div>
+    <div id="xStatus" class="note" role="status"></div>
   </div>
 </details>
 </section>

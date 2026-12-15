@@ -69,3 +69,49 @@ test('Ohne Kosten: gekaufter ATM-Straddle bis Verfall = innerer Wert', () => {
     near(t.pnl, intrinsic - paid, 1e-6);
   }
 });
+
+test('Kapitalbedarf: Cash-Secured Put, Spread, Covered Call, Long Call', () => {
+  const put = [{ kind: 'P', side: -1, qty: 1, K: 95, entry: 2 }];
+  near(E.marginPerUnit(put, 100), (95 - 2) * 100, 1e-9, 'CSP');
+  const spread = [{ kind: 'P', side: -1, qty: 1, K: 95, entry: 2 }, { kind: 'P', side: 1, qty: 1, K: 90, entry: 1 }];
+  near(E.marginPerUnit(spread, 100), (5 - 1) * 100, 1e-9, 'Spread');
+  const cc = [{ kind: 'S', side: 1, qty: 1, entry: 100 }, { kind: 'C', side: -1, qty: 1, K: 105, entry: 1.5 }];
+  near(E.marginPerUnit(cc, 100), (100 - 1.5) * 100, 1e-9, 'Covered Call');
+  near(E.marginPerUnit([{ kind: 'C', side: 1, qty: 1, K: 100, entry: 4 }], 100), 400, 1e-9, 'Long Call');
+  assert.ok(E.marginPerUnit([{ kind: 'C', side: -1, qty: 1, K: 105, entry: 1 }], 100) >= 1000, 'Naked Call mind. 10 %');
+});
+
+test('Mehrere Positionen, Positionsgröße und Kapitalprüfung', () => {
+  const data = E.demoData({ years: 4, seed: 11 });
+  const legs = [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }];
+  const one = E.backtest(data, { legs, maxPos: 1, cashInterest: false });
+  const many = E.backtest(data, { legs, maxPos: 4, entryWeekday: 1, pt: 0, sl: 0, capital: 1e6, cashInterest: false });
+  assert.ok(many.stats.avgOpen > 2, 'im Schnitt mehrere offen: ' + many.stats.avgOpen);
+  assert.ok(many.trades.length > one.trades.length * 0.8);
+  near(many.equity[many.equity.length - 1] - 1e6, many.trades.reduce((a, t) => a + t.pnl, 0), 1e-6, 'Geld bleibt erhalten');
+  // Kapital reicht nur für eine Position
+  const tight = E.backtest(data, { legs, maxPos: 5, capital: 50000 });
+  assert.ok(tight.stats.skippedMargin > 0 && tight.stats.maxMarginPct <= 1 + 1e-9);
+  // Prozentuale Größe: Kapitalbedarf je Trade ≈ 50 % des Kapitals
+  const pct = E.backtest(data, { legs, sizing: 'pct', sizePct: 50, capital: 1e6 });
+  assert.ok(pct.trades.every(t => t.margin <= 0.5 * 2e6 && t.units >= 1));
+  assert.ok(pct.trades[0].margin > 0.3 * 1e6, 'erste Position nutzt ~50 %');
+});
+
+test('IV-Rang-Filter reduziert Einstiege', () => {
+  const data = E.demoData({ years: 6, seed: 5 });
+  const legs = [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }];
+  const all = E.backtest(data, { legs });
+  const hi = E.backtest(data, { legs, ivrMin: 50 });
+  assert.ok(hi.stats.skippedIvr > 0 && hi.trades.length < all.trades.length);
+});
+
+test('Payoff-Vorschau: Bull-Put-Spread', () => {
+  const data = E.demoData({ years: 2, seed: 9 });
+  const pv = E.preview(data, { legs: [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }, { kind: 'P', side: 1, qty: 1, mode: 'width', value: -10, ref: 1 }] });
+  near(pv.maxProfit, pv.premium, 1e-6, 'max. Gewinn = Prämie');
+  near(-pv.maxLoss, 1000 - pv.premium, 1e-6, 'max. Verlust = Breite - Prämie');
+  near(pv.margin, -pv.maxLoss, 1e-6);
+  assert.strictEqual(pv.breakevens.length, 1);
+  near(pv.breakevens[0], pv.legs[0].K - pv.premium / 100, 0.01, 'Breakeven');
+});

@@ -8,9 +8,14 @@ Web-App (PWA) zum Backtesten von Optionsstrategien. Sie läuft in Safari auf dem
 - Kursdaten: Demo-Simulation, CSV-Import (z. B. Yahoo-Finance-Export, auch deutsches Format mit `;`) oder online über Twelve Data / Alpha Vantage (eigener API-Schlüssel)
 - Vorlagen: Cash-Secured Put, Covered Call, Bull-Put-/Bear-Call-Spread, Iron Condor, Short Strangle, Long Straddle, Long Call/Put sowie eigene Strategien mit beliebig vielen Beinen
 - Strike-Wahl per Delta, % zum Kurs oder Abstand zu einem anderen Bein
+- Auszahlungsprofil mit Prämie, max. Gewinn/Verlust, Breakeven und Kapitalbedarf
 - Ausstiegsregeln: Gewinnziel, Stop-Loss (jeweils in % der Prämie), Schließen bei DTE, Verfall
+- Mehrere gleichzeitige Positionen, Mindestabstand zwischen Einstiegen, IV-Rang-Filter
+- Positionsgröße fest oder in % vom Kapital, Einstieg nur bei ausreichendem Kapital
 - Kosten: Gebühr je Kontrakt, Slippage, Strike-Raster, Zins auf freies Kapital
-- Ergebnis: Kapitalkurve gegen Kaufen & Halten, Drawdown, CAGR, Sharpe, Trefferquote, Profit-Faktor und Trade-Liste (als CSV kopierbar)
+- Ergebnis: Kapitalkurve gegen Kaufen & Halten, Drawdown, CAGR, Sharpe, Calmar, Trefferquote, Profit-Faktor, Jahresrenditen, Trade-Liste
+- Vergleich: ein Ergebnis merken und gegen die nächste Variante stellen
+- Austausch mit einem Strategie-Chat: Einstellungen als JSON kopieren/einfügen, Ergebnis als Text kopieren
 
 **Modell:** Optionspreise werden mit Black-Scholes berechnet. Die implizite Volatilität wird aus der historischen Volatilität geschätzt (`IV = HV × Faktor + Aufschlag`, optional mit Skew) oder fest vorgegeben. Echte historische Optionspreise werden nicht verwendet. Margin, vorzeitige Ausübung und Dividendensprünge werden nicht abgebildet.
 
@@ -21,7 +26,7 @@ Web-App (PWA) zum Backtesten von Optionsstrategien. Sie läuft in Safari auf dem
 
 Lokal testen: `cd docs && python3 -m http.server`, dann `http://localhost:8000` öffnen.
 
-Weiterentwickeln per Chat: siehe [CHAT-ANLEITUNG.md](CHAT-ANLEITUNG.md).
+Strategien mit einem Chat entwickeln: siehe [CHAT-ANLEITUNG.md](CHAT-ANLEITUNG.md).
 
 ### Tests
 ```

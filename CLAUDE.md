@@ -25,8 +25,12 @@ Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `
   - `data = { symbol, dates: [ms UTC], close: [] }` (tägliche Schlusskurse, aufsteigend sortiert)
   - `cfg`: siehe `DEFAULTS`. Wichtig sind `legs`, `dte`, `pt`/`sl` (in % der Prämie), `closeDte`, `ivMode` (`hv`|`fixed`), `hvLookback`, `ivMult`, `ivAdd`, `skew`, `r`/`q` (in %), `commission`, `slippage`, `units`, `cashInterest`.
 - Bein: `{ kind: 'C'|'P'|'S', side: 1|-1, qty, mode: 'delta'|'pct'|'width', value, ref }`. Bei `width` ist `ref` die 1-basierte Nummer eines Options-Beins weiter oben.
-- Ablauf: Es ist immer höchstens **eine Position** offen. Die Position wird zum Schlusskurs eröffnet und geschlossen. Die IV kommt aus der rollierenden historischen Volatilität. Strikes werden auf das Strike-Raster gerundet. Bei Verfall wird zum inneren Wert abgerechnet, ohne Gebühren und Slippage.
+- `preview(data, cfg)` → Auszahlungsprofil am letzten Kurstag; `marginPerUnit(legs, S)` → geschätzter Kapitalbedarf.
+- Ablauf: Bis zu `maxPos` Positionen gleichzeitig, höchstens ein Einstieg pro Tag (`entryGap`, `entryWeekday`, IV-Rang-Filter `ivrMin`/`ivrMax`, Kapitalprüfung `marginCheck`, Größe `sizing`/`sizePct`). Die Position wird zum Schlusskurs eröffnet und geschlossen. Die IV kommt aus der rollierenden historischen Volatilität. Strikes werden auf das Strike-Raster gerundet. Bei Verfall wird zum inneren Wert abgerechnet, ohne Gebühren und Slippage.
 - Weitere Funktionen: `bs`, `strikeForDelta`, `rollingHV`, `demoData`, `parseCSV`, `normCdf`, `normInv`.
+
+## Austauschformat mit dem Strategie-Chat
+`cfgExport()` in `app.js` erzeugt `{"format":"optbt-1", …}` mit allen Feldern aus `SHARE` plus `legs`. Das Format ist in `CHAT-ANLEITUNG.md` (Projektanweisungen) dokumentiert. **Bei neuen oder umbenannten Einstellungen die Anleitung mitpflegen.** `resultText()` erzeugt den Text „OPTBT-ERGEBNIS“.
 
 ## Typische Änderungen
 - **Neue Strategie-Vorlage:** Eintrag in `PRESETS` in `app.js` und `<option>` in `#preset` in `index.html`.
