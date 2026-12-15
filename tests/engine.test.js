@@ -115,3 +115,71 @@ test('Payoff-Vorschau: Bull-Put-Spread', () => {
   assert.strictEqual(pv.breakevens.length, 1);
   near(pv.breakevens[0], pv.legs[0].K - pv.premium / 100, 0.01, 'Breakeven');
 });
+
+// Künstliche Optionskette: Mo/Mi/Fr, drei Verfälle, Strikes im 5er-Raster, Spread 0,10
+function fakeChain(data, sigma) {
+  const chain = [];
+  data.dates.forEach((t, i) => {
+    const wd = new Date(t).getUTCDay();
+    if (![1, 3, 5].includes(wd)) return;
+    const S = data.close[i], e = [];
+    for (const days of [14, 30, 60]) {
+      let ex = t + days * E.DAY_MS; ex += ((5 - new Date(ex).getUTCDay() + 7) % 7) * E.DAY_MS;
+      const T = (ex - t) / E.DAY_MS / 365, rows = [];
+      for (let K = Math.ceil(S * 0.7 / 5) * 5; K <= S * 1.3; K += 5) {
+        const c = E.bs('C', S, K, T, 0.03, 0, sigma), p = E.bs('P', S, K, T, 0.03, 0, sigma);
+        const q = (x) => [Math.max(0, +(x.price - 0.05).toFixed(2)), +(x.price + 0.05).toFixed(2), sigma, x.delta];
+        rows.push([K, ...q(c), ...q(p)]);
+      }
+      e.push([E.fmtDate(ex), rows]);
+    }
+    chain.push({ d: E.fmtDate(t), e });
+  });
+  return chain;
+}
+
+test('Echte Kurse: Einstieg zum Bid, Verfall zum inneren Wert, Geld bleibt erhalten', () => {
+  const data = E.demoData({ years: 2, seed: 21 });
+  data.chain = fakeChain(data, 0.2);
+  const legs = [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }];
+  const res = E.backtest(data, { legs, pricing: 'chain', fill: 'bidask', ivMode: 'fixed', ivFixed: 20, dte: 30, pt: 0, sl: 0, closeDte: 0, cashInterest: false, commission: 0.65 });
+  assert.ok(res.trades.length > 10);
+  assert.strictEqual(res.stats.quotedExits, res.trades.filter(t => t.reason !== 'Testende').length);
+  for (const t of res.trades.filter(t => t.reason === 'Verfall')) {
+    const wd = new Date(t.entry + 'T00:00:00Z').getUTCDay();
+    assert.ok([1, 3, 5].includes(wd), 'Einstieg nur an Tagen mit Kette');
+    assert.strictEqual(t.legs[0].K % 5, 0, 'Strike aus der Kette');
+    const bid = Math.max(0, +(t.legs[0].entry - 0.05).toFixed(2));
+    near(t.pnl, (bid - Math.max(t.legs[0].K - t.Sexit, 0)) * 100 - 0.65, 0.02, t.entry);
+  }
+  near(res.equity[res.equity.length - 1] - 10000 * 10, res.trades.reduce((a, t) => a + t.pnl, 0), 1e-6);
+});
+
+test('Echte Kurse zur Mitte ≈ Modell, Bid/Ask kostet den Spread', () => {
+  const data = E.demoData({ years: 3, seed: 4 });
+  data.chain = fakeChain(data, 0.2);
+  const base = { legs: [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }], ivMode: 'fixed', ivFixed: 20, dte: 30, pt: 50, sl: 200, commission: 0, slippage: 0, cashInterest: false };
+  const mid = E.backtest(data, { ...base, pricing: 'chain', fill: 'mid' });
+  const ba = E.backtest(data, { ...base, pricing: 'chain', fill: 'bidask' });
+  const sum = (r) => r.trades.reduce((a, t) => a + t.pnl, 0);
+  assert.ok(sum(ba) < sum(mid), 'Spread kostet Geld');
+  // Ausstiege per Gewinnziel nur an Tagen mit Kette
+  for (const t of ba.trades.filter(t => t.reason === 'Gewinnziel')) assert.ok([1, 3, 5].includes(new Date(t.exit + 'T00:00:00Z').getUTCDay()));
+  // jeder Ausstieg (außer Testende) zu echtem Kurs oder aus der IV-Fläche des Tages
+  assert.ok(ba.trades.filter(t => t.reason !== 'Testende').every(t => t.real));
+  assert.ok(ba.stats.surfaceExits > 0);
+  // Fläche mit konstanter IV 20 %: Bewertung zur Mitte ≈ Modell mit IV 20 %
+  const model = E.backtest(data, { ...base, pricing: 'model' });
+  assert.ok(Math.abs(sum(mid) - sum(model)) < 0.15 * Math.abs(sum(model)) + 500, `Mitte ${sum(mid)} vs Modell ${sum(model)}`);
+});
+
+test('IV aus Daten und CSV mit IV-Spalte', () => {
+  const d = E.parseCSV('date,close,iv\n2024-01-02,100,\n2024-01-03,101,0.2\n2024-01-04,102,\n2024-01-05,101,25\n');
+  assert.ok(Number.isNaN(d.iv[0]));
+  near(d.iv[1], 0.2, 1e-12); near(d.iv[3], 0.25, 1e-12);
+  const data = E.demoData({ years: 2, seed: 2 });
+  data.iv = data.close.map((_, i) => i % 3 ? NaN : 0.18);
+  const pv = E.preview(data, { ivMode: 'data' });
+  near(pv.sigma, 0.18, 1e-12);
+  assert.throws(() => E.backtest(E.demoData({ years: 1 }), { ivMode: 'data' }), /keine implizite Volatilität/);
+});

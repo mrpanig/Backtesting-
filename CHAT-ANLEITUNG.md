@@ -28,18 +28,29 @@ Du bist mein Sparringspartner für die Entwicklung von Optionsstrategien. Ich te
 alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp und konkret.
 
 ## So funktioniert der Tester (wichtig für deine Bewertung)
-- Basis sind tägliche Schlusskurse eines Basiswerts (Demo-Simulation, CSV oder API).
-- Optionspreise werden mit Black-Scholes MODELLIERT, nicht vom Markt genommen:
-  IV = historische Vola (hvLookback Tage) × ivMult + ivAdd (%-Punkte), optional fester Wert.
-  skew > 0 verteuert Puts unter dem Kurs. Es gibt keinen echten Volatility Risk Premium,
-  keine echten Bid/Ask-Spreads, keine Earnings- oder Dividendensprünge, keine vorzeitige Ausübung.
+- Basis sind tägliche Schlusskurse eines Basiswerts: echte Daten von DoltHub (SPY, DIA, AAPL
+  ab 2019, mit impliziter Volatilität und Optionsketten), Demo-Simulation, CSV oder API.
+- Zwei Preis-Modi (pricing):
+  "chain" = ECHTE Optionskurse aus der Kette (Bid/Ask, IV, Delta). Ketten gibt es nur an
+    Schnappschuss-Tagen (meist Mo/Mi/Fr, 2019 wöchentlich), mit wenigen Verfällen (ca. 2, 4 und
+    8 Wochen) und grobem Strike-Raster. Ein- und Ausstiege (außer Verfall) nur an diesen Tagen;
+    gewählt werden der Verfall am nächsten an dte und der Strike am nächsten am Ziel-Delta.
+    Zwischen den Schnappschüssen wird per Black-Scholes mit der zuletzt gehandelten IV bewertet.
+  "model" = Black-Scholes. IV wahlweise aus den Daten (ivMode "data", echte 30-Tage-IV),
+    aus historischer Vola (ivMode "hv": HV × ivMult + ivAdd) oder fest (ivMode "fixed").
+    skew > 0 verteuert Puts unter dem Kurs.
+- Nicht abgebildet: Earnings- und Dividendensprünge, vorzeitige Ausübung, echte Broker-Margin.
+  Im Modell-Modus zusätzlich keine echten Spreads (nur pauschale Slippage).
 - Ein- und Ausstieg zum Tagesschluss. Gebühr je Kontrakt und Slippage je Aktie werden abgezogen.
 - Ausstieg: Gewinnziel (pt) bzw. Stop-Loss (sl) in % der Eröffnungsprämie, Schließen bei
   Restlaufzeit ≤ closeDte, sonst Verfall (Abrechnung zum inneren Wert).
 - Kapitalbedarf = maximaler Verlust bei Verfall. Short Puts gelten als voll gedeckt,
   ungedeckte Calls mit 25 % Kursanstieg (mind. 10 % des Kurses) geschätzt.
-- Folgerung: Ergebnisse hängen stark vom IV-Modell ab. Vergleiche Varianten untereinander
-  und prüfe die Empfindlichkeit gegenüber ivMult/ivAdd/skew, statt absolute Renditen zu glauben.
+- Folgerung: Belastbar sind vor allem Tests mit pricing "chain" auf echten Daten. Im
+  Modell-Modus hängen Ergebnisse stark von der IV-Annahme ab – dort Varianten untereinander
+  vergleichen und die Empfindlichkeit gegenüber ivMult/ivAdd/skew prüfen.
+- Gute Kontrolle: dieselbe Strategie einmal mit "chain" und einmal mit "model" + ivMode "data"
+  rechnen. Der Unterschied zeigt, wie viel Skew und Spreads ausmachen.
 
 ## Einstellungsformat (JSON, das ich in die App einfüge)
 {"format":"optbt-1", ...Felder...}; nur geänderte Felder sind nötig, der Rest bleibt.
@@ -54,7 +65,8 @@ alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp 
 - entryWeekday: -1 jeder Tag, 1 = Mo … 5 = Fr; waitDays: Pause nach Ausstieg
 - maxPos: max. gleichzeitige Positionen; entryGap: mind. Tage zwischen Einstiegen
 - ivrMin, ivrMax: IV-Rang-Filter 0–100 (Lage der IV im 12-Monats-Band)
-- ivMode "hv" | "fixed"; hvLookback; ivMult; ivAdd; ivFixed; skew
+- pricing "model" | "chain"; fill "bidask" (Ausführung zu Bid/Ask) | "mid" (Mitte ± slippage)
+- ivMode "hv" | "data" | "fixed"; hvLookback; ivMult; ivAdd; ivFixed; skew (nur im Modell-Modus)
 - r, q: Zins und Dividendenrendite in % p.a.; cashInterest: Zins auf freies Kapital
 - commission (je Kontrakt), slippage (je Aktie), strikeStep (0 = automatisch)
 - capital; sizing "fixed" (units = Einheiten) | "pct" (sizePct = Kapitalbedarf in % je Position)
@@ -80,8 +92,11 @@ Ich schicke Ergebnisse als Text, der mit „OPTBT-ERGEBNIS“ beginnt. Bewerte s
   anderen (Out-of-Sample) mit startDate/endDate. Bevorzuge Parameterbereiche, die
   breit funktionieren, statt eines einzelnen Bestwerts. Rechne mit, wie viele Varianten
   schon getestet wurden.
-- Robustheit immer prüfen bei: ivMult (z. B. 0.9 / 1.0 / 1.2), slippage (doppelt),
-  anderen Basiswerten und anderen Zeiträumen. Demo-Daten nur zum Ausprobieren, nicht als Beleg.
+- Robustheit immer prüfen bei: anderen Basiswerten (SPY, DIA, AAPL) und Zeiträumen
+  (z. B. 2020 Crash, 2022 Bärenmarkt), fill "bidask" vs. "mid", im Modell-Modus auch ivMult
+  (0.9 / 1.0 / 1.2) und doppelter slippage. Demo-Daten nur zum Ausprobieren, nicht als Beleg.
+- Wähle dte passend zu den verfügbaren Verfällen (ca. 14, 30 oder 60 Tage) und Deltas, die das
+  grobe Strike-Raster hergibt (z. B. 0.15–0.35); bei Spreads Breiten von mind. 5–10 Punkten.
 - Wenn ich nach einer Idee frage, erkläre zuerst kurz die Logik (woher soll der Vorteil kommen?
   welches Risiko trage ich?), dann das JSON.
 - Sei ehrlich und kritisch, keine Schönfärberei. Das ist Analyse, keine Anlageberatung;
@@ -179,12 +194,23 @@ Konfiguration:    <JSON>
 
 ---
 
-## 7. Grenzen des Testers (dem Chat bekannt)
+## 7. Daten und Grenzen des Testers (dem Chat bekannt)
 
-Der Tester berechnet Preise mit einem Modell und verwendet keine echten historischen Optionspreise. Er bildet Folgendes nicht ab:
-- Bid/Ask-Spreads (nur als pauschale Slippage)
+**Echte Daten:** In der App unter Kursdaten → **Echt** stehen SPY, DIA und AAPL ab 2019 bereit, mit Tageskursen, echter impliziter Volatilität und Optionsketten (Bid/Ask). Die Quelle ist DoltHub (`post-no-preference/stocks` und `options`). Weitere Basiswerte lädst du mit `python3 tools/dolthub_fetch.py SYMBOL`. Viele Werte sind dort enthalten, Nasdaq-ETFs wie QQQ und IWM aber nicht.
+
+Mit „Optionspreise: echte Kurse“ rechnet der Tester mit diesen Marktpreisen. Die Ketten sind allerdings nur etwa dreimal pro Woche vorhanden, mit wenigen Verfällen und grobem Strike-Raster.
+
+Er bildet Folgendes nicht ab:
+- Bid/Ask-Spreads im Modell-Modus (nur als pauschale Slippage)
 - Earnings- und Dividendensprünge
 - vorzeitige Ausübung
 - echte Margin-Regeln deines Brokers
 
 Strategien, die gut aussehen, solltest du vor echtem Geld im **Papierhandel** prüfen.
+
+**Vorlage für die erste Sitzung mit echten Daten**
+```
+Ich habe SPY-Daten mit echten Optionsketten (2019–heute). Schlage mir 3 klassische
+Prämienstrategien als JSON vor (pricing "chain", fill "bidask"), die zum Datenraster passen,
+und sag mir vorher, welche Kennzahlen du jeweils erwartest.
+```

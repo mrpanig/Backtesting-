@@ -42,7 +42,7 @@ input[type=checkbox]{width:22px;height:22px;accent-color:var(--blue)}
 :focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 button{min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
 button.pri{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
-.seg{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .seg button{border:0;border-radius:0;background:transparent}.seg button[aria-pressed=true]{background:var(--blue);color:#fff}
 .note{font-size:13px;color:var(--mute);margin:0}
 .status{font-size:14px;padding:8px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--line)}
@@ -98,11 +98,17 @@ h3.mini{font-size:15px;margin:8px 0 0}
   <summary>Kursdaten <small id="dataSum"></small></summary>
   <div class="body">
     <div class="seg" role="group" aria-label="Datenquelle">
+      <button type="button" data-src="dolt">Echt</button>
       <button type="button" data-src="demo">Demo</button>
       <button type="button" data-src="csv">CSV</button>
       <button type="button" data-src="api">Online</button>
     </div>
-    <div data-pane="demo" class="body" style="padding:0">
+    <div data-pane="dolt" class="body" style="padding:0" hidden>
+      <p class="note">Echte Tageskurse, implizite Volatilität und Optionsketten mit Bid/Ask (Quelle: DoltHub, Datenbanken post-no-preference/stocks und options). Ketten gibt es meist montags, mittwochs und freitags.</p>
+      <label>Basiswert<select id="doltSym"></select></label>
+      <button type="button" id="doltBtn">Daten laden</button>
+    </div>
+    <div data-pane="demo" class="body" style="padding:0" hidden>
       <p class="note">Simulierter Kursverlauf mit wechselnden Volatilitätsphasen – zum Ausprobieren.</p>
       <div class="row">
         <label>Jahre<input id="demoYears" inputmode="decimal" value="8"></label>
@@ -187,7 +193,7 @@ h3.mini{font-size:15px;margin:8px 0 0}
   <summary>Volatilität &amp; Kosten <small id="volSum"></small></summary>
   <div class="body">
     <div class="row">
-      <label>Implizite Vola<select id="ivMode"><option value="hv">aus hist. Vola</option><option value="fixed">fester Wert</option></select></label>
+      <label>Implizite Vola<select id="ivMode"><option value="hv">aus hist. Vola</option><option value="data">aus Daten (echte IV)</option><option value="fixed">fester Wert</option></select></label>
       <label data-iv="hv">Hist. Vola über (Tage)<input id="hvLookback" inputmode="numeric" value="20"></label>
       <label data-iv="hv">IV = HV ×<input id="ivMult" inputmode="decimal" value="1,1"></label>
       <label data-iv="hv">+ Aufschlag (%-Pkt.)<input id="ivAdd" inputmode="decimal" value="2"></label>
@@ -195,6 +201,11 @@ h3.mini{font-size:15px;margin:8px 0 0}
       <label>Skew<input id="skew" inputmode="decimal" value="0"></label>
     </div>
     <p class="note">Skew &gt; 0 macht Puts unter dem Kurs teurer (typisch für Aktien), z. B. 1,5.</p>
+    <div class="row">
+      <label>Optionspreise<select id="pricing"><option value="model">Modell (Black-Scholes)</option><option value="chain">echte Kurse (Optionskette)</option></select></label>
+      <label data-pricing="chain" hidden>Ausführung<select id="fill"><option value="bidask">zu Bid/Ask</option><option value="mid">zur Mitte ± Slippage</option></select></label>
+    </div>
+    <p class="note" data-pricing="chain" hidden>Mit echten Kursen wird nur an Tagen mit Optionskette eingestiegen und (außer bei Verfall) ausgestiegen. Verfall und Strikes kommen aus der Kette; dazwischen wird mit der zuletzt gehandelten IV bewertet.</p>
     <div class="row">
       <label>Zins % p.a.<input id="r" inputmode="decimal" value="3"></label>
       <label>Dividende % p.a.<input id="q" inputmode="decimal" value="0"></label>

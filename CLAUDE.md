@@ -18,6 +18,8 @@ Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `
 | `docs/index.html` | Markup und gesamtes CSS (inline). |
 | `docs/sw.js` | Offline-Cache. **Bei jeder Änderung an App-Dateien `CACHE` hochzählen** (`optbt-v1` → `optbt-v2` …), sonst sehen installierte iPhones alte Dateien. |
 | `docs/manifest.json`, `docs/icon-*.png` | PWA-Manifest und Icons. |
+| `docs/data/` | Echte Daten von DoltHub: `SYM.csv` (date, close, iv, hv), `SYM.chain.json` (Optionsketten), `index.json`. |
+| `tools/dolthub_fetch.py` | Lädt/aktualisiert diese Daten (`python3 tools/dolthub_fetch.py SPY DIA AAPL`); braucht Netzzugang zu www.dolthub.com. |
 | `tests/engine.test.js` | Tests der Engine (`node --test tests/*.test.js`). |
 
 ## Engine (`engine.js`)
@@ -27,6 +29,7 @@ Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `
 - Bein: `{ kind: 'C'|'P'|'S', side: 1|-1, qty, mode: 'delta'|'pct'|'width', value, ref }`. Bei `width` ist `ref` die 1-basierte Nummer eines Options-Beins weiter oben.
 - `preview(data, cfg)` → Auszahlungsprofil am letzten Kurstag; `marginPerUnit(legs, S)` → geschätzter Kapitalbedarf.
 - Ablauf: Bis zu `maxPos` Positionen gleichzeitig, höchstens ein Einstieg pro Tag (`entryGap`, `entryWeekday`, IV-Rang-Filter `ivrMin`/`ivrMax`, Kapitalprüfung `marginCheck`, Größe `sizing`/`sizePct`). Die Position wird zum Schlusskurs eröffnet und geschlossen. Die IV kommt aus der rollierenden historischen Volatilität. Strikes werden auf das Strike-Raster gerundet. Bei Verfall wird zum inneren Wert abgerechnet, ohne Gebühren und Slippage.
+- Echte Kurse: `cfg.pricing = 'chain'` mit `data.chain` (Schnappschüsse `{d, e:[[Verfall, [[K, cBid, cAsk, cIV, cDelta, pBid, pAsk, pIV, pDelta]…]]…]}`), Zuordnung zum Handelstag in `alignChain`, Auswahl in `buildLegsChain`, Bewertung/Fills in `mark`/`openFill`/`closeFill` (`cfg.fill` = `bidask`|`mid`). `cfg.ivMode = 'data'` nutzt `data.iv` (vorwärts gefüllt).
 - Weitere Funktionen: `bs`, `strikeForDelta`, `rollingHV`, `demoData`, `parseCSV`, `normCdf`, `normInv`.
 
 ## Austauschformat mit dem Strategie-Chat

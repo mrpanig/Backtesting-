@@ -5,7 +5,8 @@
 Web-App (PWA) zum Backtesten von Optionsstrategien. Sie läuft in Safari auf dem iPhone, lässt sich zum Home-Bildschirm hinzufügen und funktioniert danach auch offline. Es braucht weder Xcode noch den App Store.
 
 **Funktionen**
-- Kursdaten: Demo-Simulation, CSV-Import (z. B. Yahoo-Finance-Export, auch deutsches Format mit `;`) oder online über Twelve Data / Alpha Vantage (eigener API-Schlüssel)
+- Echte Daten von DoltHub (SPY, DIA, AAPL ab 2019): Tageskurse, implizite Volatilität und Optionsketten mit Bid/Ask, wahlweise Backtest zu echten Optionskursen. Aktualisieren/erweitern: `python3 tools/dolthub_fetch.py SPY DIA AAPL`
+- Kursdaten außerdem: Demo-Simulation, CSV-Import (z. B. Yahoo-Finance-Export, auch deutsches Format mit `;`) oder online über Twelve Data / Alpha Vantage (eigener API-Schlüssel)
 - Vorlagen: Cash-Secured Put, Covered Call, Bull-Put-/Bear-Call-Spread, Iron Condor, Short Strangle, Long Straddle, Long Call/Put sowie eigene Strategien mit beliebig vielen Beinen
 - Strike-Wahl per Delta, % zum Kurs oder Abstand zu einem anderen Bein
 - Auszahlungsprofil mit Prämie, max. Gewinn/Verlust, Breakeven und Kapitalbedarf
@@ -17,7 +18,7 @@ Web-App (PWA) zum Backtesten von Optionsstrategien. Sie läuft in Safari auf dem
 - Vergleich: ein Ergebnis merken und gegen die nächste Variante stellen
 - Austausch mit einem Strategie-Chat: Einstellungen als JSON kopieren/einfügen, Ergebnis als Text kopieren
 
-**Modell:** Optionspreise werden mit Black-Scholes berechnet. Die implizite Volatilität wird aus der historischen Volatilität geschätzt (`IV = HV × Faktor + Aufschlag`, optional mit Skew) oder fest vorgegeben. Echte historische Optionspreise werden nicht verwendet. Margin, vorzeitige Ausübung und Dividendensprünge werden nicht abgebildet.
+**Modell:** Mit echten Daten können Ein- und Ausstiege zu echten Bid/Ask-Kursen erfolgen (an Tagen mit Optionskette). Sonst werden Optionspreise mit Black-Scholes berechnet. Die implizite Volatilität wird aus der historischen Volatilität geschätzt (`IV = HV × Faktor + Aufschlag`, optional mit Skew) oder fest vorgegeben. Echte historische Optionspreise werden nicht verwendet. Margin, vorzeitige Ausübung und Dividendensprünge werden nicht abgebildet.
 
 ### Auf das iPhone bringen
 1. Auf GitHub unter *Settings → Pages* als Quelle den Branch und den Ordner `/docs` wählen.

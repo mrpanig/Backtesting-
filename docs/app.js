@@ -37,7 +37,7 @@ const FIELDS = ['demoYears', 'demoStart', 'demoDrift', 'demoVol', 'demoSeed', 'c
   'preset', 'dte', 'entryWeekday', 'waitDays', 'expiryFriday', 'pt', 'sl', 'closeDte',
   'ivMode', 'hvLookback', 'ivMult', 'ivAdd', 'ivFixed', 'skew', 'r', 'q', 'commission', 'slippage', 'strikeStep',
   'capital', 'units', 'startDate', 'endDate', 'cashInterest',
-  'maxPos', 'entryGap', 'ivrMin', 'ivrMax', 'sizing', 'sizePct', 'marginCheck'];
+  'maxPos', 'entryGap', 'ivrMin', 'ivrMax', 'sizing', 'sizePct', 'marginCheck', 'pricing', 'fill', 'doltSym'];
 
 let legs = PRESETS.csp.legs.map(l => ({ ...l }));
 let src = 'demo';
@@ -117,7 +117,8 @@ function setData(d, persist) {
   data = d;
   const st = $('dataStatus');
   st.classList.remove('err');
-  st.textContent = `${d.symbol}: ${nf0.format(d.close.length)} Handelstage, ${E.fmtDate(d.dates[0])} bis ${E.fmtDate(d.dates[d.dates.length - 1])}, letzter Kurs ${nf2.format(d.close[d.close.length - 1])}`;
+  const extra = [d.iv ? 'mit echter IV' : '', d.chain ? nf0.format(d.chain.length) + ' Optionsketten' : ''].filter(Boolean).join(', ');
+  st.textContent = `${d.symbol}: ${nf0.format(d.close.length)} Handelstage, ${E.fmtDate(d.dates[0])} bis ${E.fmtDate(d.dates[d.dates.length - 1])}, letzter Kurs ${nf2.format(d.close[d.close.length - 1])}${extra ? ' · ' + extra : ''}`;
   $('dataSum').textContent = d.symbol;
   if (persist) store.set(DATA_STORE, d);
   updatePreview();
@@ -132,6 +133,52 @@ function makeDemo() {
   store.set(DATA_STORE, { demo: true });
 }
 $('demoBtn').addEventListener('click', () => { makeDemo(); save(); });
+
+// Echte Daten (DoltHub), als Dateien in docs/data/ mitgeliefert
+let doltIndex = [];
+async function loadDoltIndex() {
+  try {
+    const r = await fetch('data/index.json', { cache: 'no-cache' });
+    if (!r.ok) throw new Error(r.status);
+    doltIndex = await r.json();
+  } catch (e) { doltIndex = []; }
+  $('doltSym').innerHTML = doltIndex.length
+    ? doltIndex.map(x => `<option value="${esc(x.symbol)}">${esc(x.symbol)} · ${esc(x.from.slice(0, 4))}–${esc(x.to.slice(0, 4))} · ${nf0.format(x.snapshots)} Ketten</option>`).join('')
+    : '<option value="">keine Daten gefunden</option>';
+  return doltIndex;
+}
+async function fetchText(url, label) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  if (!r.body || !r.body.getReader) return r.text();
+  const reader = r.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length;
+    $('dataStatus').textContent = `Lade ${label} … ${nf2.format(got / 1048576)} MB`;
+  }
+  return new TextDecoder().decode(await new Blob(parts).arrayBuffer());
+}
+async function loadDolt(sym, setModes) {
+  const st = $('dataStatus'); st.classList.remove('err');
+  try {
+    const d = E.parseCSV(await fetchText(`data/${encodeURIComponent(sym)}.csv`, sym + '-Kurse'));
+    d.symbol = sym;
+    try { d.chain = JSON.parse(await fetchText(`data/${encodeURIComponent(sym)}.chain.json`, sym + '-Optionsketten')); }
+    catch (e) { d.chain = null; }
+    if (setModes) {
+      if (d.iv) $('ivMode').value = 'data';
+      if (d.chain) $('pricing').value = 'chain';
+      summarize();
+    }
+    setData(d, false);
+    store.set(DATA_STORE, { dolt: sym });
+    save();
+  } catch (e) { dataError('Laden fehlgeschlagen: ' + e.message); }
+}
+$('doltBtn').addEventListener('click', () => { if ($('doltSym').value) loadDolt($('doltSym').value, true); });
 
 $('csvFile').addEventListener('change', async () => {
   const f = $('csvFile').files[0]; if (!f) return;
@@ -183,16 +230,18 @@ function readCfg() {
     waitDays: num('waitDays'), entryWeekday: +$('entryWeekday').value,
     maxPos: int('maxPos', 1), entryGap: num('entryGap'), ivrMin: num('ivrMin'), ivrMax: num('ivrMax') || 100,
     ivMode: $('ivMode').value, hvLookback: int('hvLookback', 2), ivMult: num('ivMult'), ivAdd: num('ivAdd'), ivFixed: num('ivFixed'), skew: num('skew'),
+    pricing: $('pricing').value, fill: $('fill').value,
     r: num('r'), q: num('q'), commission: num('commission'), slippage: num('slippage'), strikeStep: num('strikeStep'),
     cashInterest: $('cashInterest').checked, startDate: $('startDate').value, endDate: $('endDate').value
   };
 }
 function summarize() {
   $('exitSum').textContent = `${num('dte')} T · ${num('pt') ? num('pt') + ' %' : '–'} / ${num('sl') ? num('sl') + ' %' : '–'}${int('maxPos', 1) > 1 ? ' · ' + int('maxPos', 1) + ' Pos.' : ''}`;
-  const iv = $('ivMode').value === 'hv' ? `HV×${$('ivMult').value}` : `IV ${$('ivFixed').value} %`;
+  const iv = ($('ivMode').value === 'hv' ? `HV×${$('ivMult').value}` : $('ivMode').value === 'data' ? 'echte IV' : `IV ${$('ivFixed').value} %`) + ($('pricing').value === 'chain' ? ' · echte Kurse' : '');
   $('volSum').textContent = iv;
   $('capSum').textContent = money(num('capital'));
   document.querySelectorAll('[data-iv]').forEach(l => { l.hidden = l.dataset.iv !== $('ivMode').value; });
+  document.querySelectorAll('[data-pricing]').forEach(l => { l.hidden = l.dataset.pricing !== $('pricing').value; });
   document.querySelectorAll('[data-size]').forEach(l => { l.hidden = l.dataset.size !== $('sizing').value; });
 }
 function save() {
@@ -217,6 +266,10 @@ function load() {
   }
   setSrc(src);
   const d = store.get(DATA_STORE);
+  loadDoltIndex().then(idx => {
+    if (d && d.dolt && idx.some(x => x.symbol === d.dolt)) { $('doltSym').value = d.dolt; loadDolt(d.dolt, false); }
+    else if (!d && idx.length) { setSrc('dolt'); const first = idx.find(x => x.symbol === 'SPY') || idx[0]; $('doltSym').value = first.symbol; loadDolt(first.symbol, true); }
+  });
   if (d && d.dates && d.close) setData(d, false); else makeDemo();
 }
 document.querySelector('#cfg').addEventListener('change', (e) => { if (!e.target.closest('#legs') && !e.target.closest('#cfgIn')) { summarize(); save(); updatePreview(); } });
@@ -246,13 +299,13 @@ function updatePreview() {
     `<path d="${line('mid')}" fill="none" stroke="var(--mute)" stroke-dasharray="4 3" stroke-width="1.5"/>` +
     `<path d="${line('expiry')}" fill="none" stroke="var(--acc)" stroke-width="2.2"/>` + xt;
   const inf = (v, s) => isFinite(v) ? money(v) : s;
-  info.textContent = `Beispiel ${pv.date}: Kurs ${nf2.format(pv.S)}, IV ${pct(pv.sigma)}, ${pv.dte} Tage · Strikes ${strikesText(pv)} · ` +
+  info.textContent = `${pv.real ? "Echte Kette vom" : "Beispiel"} ${pv.date}: Kurs ${nf2.format(pv.S)}, IV ${pct(pv.sigma)}, ${pv.dte} Tage · Strikes ${strikesText(pv)} · ` +
     `Prämie ${signed(pv.premium, money)} · max. Gewinn ${inf(pv.maxProfit, 'unbegrenzt')} · max. Verlust ${inf(pv.maxLoss, 'unbegrenzt')} · ` +
     `Breakeven ${pv.breakevens.map(v => nf2.format(v)).join(' / ') || '–'} · Kapitalbedarf ${money(pv.margin)} je Einheit`;
 }
 
 // ---------- Austausch mit dem Chat ----------
-const SHARE = FIELDS.filter(f => !['demoYears', 'demoStart', 'demoDrift', 'demoVol', 'demoSeed', 'csvSym', 'provider', 'symbol', 'apikey'].includes(f));
+const SHARE = FIELDS.filter(f => !['doltSym', 'demoYears', 'demoStart', 'demoDrift', 'demoVol', 'demoSeed', 'csvSym', 'provider', 'symbol', 'apikey'].includes(f));
 function cfgExport() {
   const o = { format: 'optbt-1' };
   const c = readCfg();
@@ -313,7 +366,9 @@ function resultText() {
     `Max. Kapitalbedarf: ${p1(s.maxMarginPct)} des Kapitals | Ø offene Positionen ${f2(s.avgOpen)} | übersprungen: ${s.skippedMargin} (Kapital), ${s.skippedIvr} (IV-Rang) | Gebühren ${f2(s.fees)}`,
     'Ausstiegsgründe: ' + Object.entries(s.reasons).map(([k, v]) => `${k} ${v}`).join(', '),
     'Jahresrenditen (Strategie / Halten): ' + s.years.map(y => `${y.year}: ${p1(y.ret)} / ${p1(yb.get(y.year))}`).join('; '),
-    `Hinweis: Optionspreise modelliert (Black-Scholes, IV-Modell ${c.ivMode === 'hv' ? 'HV×' + c.ivMult + '+' + c.ivAdd : 'fest ' + c.ivFixed} %, Skew ${c.skew}).`
+    c.pricing === 'chain'
+      ? `Hinweis: echte Optionskurse (DoltHub), Ausführung ${c.fill === 'bidask' ? 'zu Bid/Ask' : 'zur Mitte ± ' + c.slippage}. Einstiege zu echten Kursen; Ausstiege: ${s.quotedExits} exakt notiert bzw. Verfall, ${s.surfaceExits} aus der echten IV-Fläche des Tages (Spread geschätzt), ${s.trades - s.quotedExits - s.surfaceExits} per Modell.`
+      : `Hinweis: Optionspreise modelliert (Black-Scholes, IV ${c.ivMode === 'hv' ? 'HV×' + c.ivMult + '+' + c.ivAdd + ' %' : c.ivMode === 'data' ? 'echte IV aus Daten' : 'fest ' + c.ivFixed + ' %'}, Skew ${c.skew}).`
   ].join('\n');
 }
 
@@ -391,7 +446,9 @@ function render() {
     <div class="tools"><button type="button" id="copyCsv">Trades als CSV kopieren</button><span id="copyMsg" class="note" role="status"></span></div>
     <table class="stack"><thead><tr><th>Einstieg</th><th>Ausstieg</th><th>Strikes</th><th>Kurs</th><th>Prämie</th><th>Ergebnis</th><th>Grund</th></tr></thead><tbody id="tbody"></tbody></table>
     <div class="tools"><button type="button" id="more" hidden>Weitere Trades zeigen</button></div>
-    <p class="note">Optionspreise sind modelliert (Black-Scholes, IV aus historischer Volatilität), keine echten Marktpreise. Kapitalbedarf ist eine Schätzung; vorzeitige Ausübung und Dividendensprünge werden nicht berücksichtigt.</p>`;
+    <p class="note">${r.cfg.pricing === 'chain'
+      ? `Echte Optionskurse (DoltHub): Einstiege zu echten Kursen. Ausstiege: ${nf0.format(s.quotedExits)} exakt notiert oder Verfall, ${nf0.format(s.surfaceExits)} aus der echten IV-Fläche desselben Tages bewertet (der genaue Strike/Verfall war nicht notiert; Spread vom nächsten Kurs), ${nf0.format(s.trades - s.quotedExits - s.surfaceExits)} per Modell (in der Liste mit * markiert).`
+      : `Optionspreise sind modelliert (Black-Scholes, ${r.cfg.ivMode === 'data' ? 'echte IV aus den Daten' : 'IV aus historischer Volatilität'}), keine echten Marktpreise.`} Kapitalbedarf ist eine Schätzung; vorzeitige Ausübung und Dividendensprünge werden nicht berücksichtigt.</p>`;
   shown = 30;
   renderTrades();
   $('more').addEventListener('click', () => { shown += 100; renderTrades(); });
@@ -407,7 +464,7 @@ function renderTrades() {
     <td>${t.entry}</td><td>${t.exit} <span class="note">(${t.days} T)</span></td><td>${t.units > 1 ? t.units + '× ' : ''}${esc(strikesText(t))}</td>
     <td class="n">${nf2.format(t.Sentry)} → ${nf2.format(t.Sexit)}</td>
     <td class="n">${t.premium >= 0 ? '+' : ''}${money(t.premium)}</td>
-    <td class="n ${cls(t.pnl)}">${t.pnl > 0 ? '+' : ''}${money(t.pnl)}</td><td>${esc(t.reason)}</td></tr>`).join('');
+    <td class="n ${cls(t.pnl)}">${t.pnl > 0 ? '+' : ''}${money(t.pnl)}</td><td>${esc(t.reason)}${result.stats.chain && !t.real ? '*' : ''}</td></tr>`).join('');
   $('more').hidden = shown >= result.trades.length;
 }
 function copyCsv() {

@@ -160,6 +160,8 @@
     ivMode: 'hv', hvLookback: 20, ivMult: 1.1, ivAdd: 2, ivFixed: 20, skew: 0,
     r: 3, q: 0, commission: 0.65, slippage: 0.02, strikeStep: 0,
     sizing: 'fixed', sizePct: 10, marginCheck: true,
+    pricing: 'model', // 'model' = Black-Scholes, 'chain' = echte Optionskurse aus data.chain
+    fill: 'bidask',   // bei echten Kursen: 'bidask' = zum Bid/Ask, 'mid' = zur Mitte ± Slippage
     startDate: '', endDate: '', cashInterest: true
   };
 
@@ -198,16 +200,150 @@
     if (!dates || dates.length < 2) throw new Error('Zu wenige Kursdaten.');
     if (!cfg.legs || !cfg.legs.length) throw new Error('Die Strategie hat keine Beine.');
     const r = cfg.r / 100, q = cfg.q / 100;
-    const hv = rollingHV(close, cfg.hvLookback);
-    const sig = close.map((_, i) => {
-      if (cfg.ivMode === 'fixed') return cfg.ivFixed / 100;
-      return hv[i] > 0 ? Math.max(0.01, hv[i] * cfg.ivMult + cfg.ivAdd / 100) : NaN;
-    });
-    return { cfg, dates, close, r, q, sig };
+    let sig;
+    if (cfg.ivMode === 'data') {
+      if (!data.iv) throw new Error('Diese Kursdaten enthalten keine implizite Volatilität – IV-Modus „aus hist. Vola“ oder „fest“ wählen.');
+      let last = NaN;
+      sig = data.iv.map(v => (last = v > 0 ? v : last));
+    } else {
+      const hv = rollingHV(close, cfg.hvLookback);
+      sig = close.map((_, i) => {
+        if (cfg.ivMode === 'fixed') return cfg.ivFixed / 100;
+        return hv[i] > 0 ? Math.max(0.01, hv[i] * cfg.ivMult + cfg.ivAdd / 100) : NaN;
+      });
+    }
+    const ctx = { cfg, dates, close, r, q, sig, snapAt: null };
+    if (cfg.pricing === 'chain') {
+      if (!data.chain || !data.chain.length) throw new Error('Für echte Optionspreise werden Optionsketten benötigt (Datenquelle „DoltHub“).');
+      ctx.snapAt = alignChain(dates, data.chain);
+    }
+    return ctx;
+  }
+
+  // Ketten-Schnappschüsse dem Handelstag zuordnen (letzter Handelstag am oder vor dem Schnappschuss-Datum)
+  // Format eines Schnappschusses: { d: 'JJJJ-MM-TT', e: [[Verfall, [[K, cBid, cAsk, cIV, cDelta, pBid, pAsk, pIV, pDelta], …]], …] }
+  function alignChain(dates, chain) {
+    if (chain._aligned && chain._aligned.dates === dates) return chain._aligned.map;
+    const map = new Array(dates.length).fill(null);
+    let j = 0;
+    const sorted = chain.slice().sort((a, b) => a.d < b.d ? -1 : 1);
+    for (const sn of sorted) {
+      const t = parseDate(sn.d);
+      while (j + 1 < dates.length && dates[j + 1] <= t) j++;
+      if (dates[j] > t || t - dates[j] > 4 * DAY_MS) continue;
+      const exps = sn.e.map(([x, rows]) => ({ ms: parseDate(x), rows }));
+      const q = new Map();
+      for (const ex of exps) for (const row of ex.rows) q.set(ex.ms + '|' + row[0], row);
+      map[j] = { d: sn.d, exps, q };
+    }
+    Object.defineProperty(chain, '_aligned', { value: { dates, map }, configurable: true });
+    return map;
+  }
+  // IV für (Art, Strike, Verfall) aus der IV-Fläche eines Schnappschusses:
+  // je Verfall linear im Strike (OTM-Seite bevorzugt, flach außerhalb), zwischen Verfällen linear in der Gesamtvarianz.
+  // Liefert { iv, spread } oder null. spread = Bid/Ask-Spanne des nächstgelegenen Kurses.
+  function surfaceQuote(snap, S, kind, K, expMs, t) {
+    const T = (expMs - t) / DAY_MS / YEAR_DAYS;
+    if (!(T > 0)) return null;
+    const pts = [];
+    let spread = null, bestDist = Infinity;
+    for (const ex of snap.exps) {
+      const Te = (ex.ms - t) / DAY_MS / YEAR_DAYS;
+      if (!(Te > 0)) continue;
+      const pref = K < S ? 7 : 3, alt = K < S ? 3 : 7; // Spalte der Put- bzw. Call-IV
+      let xs = ex.rows.filter(r => r[pref] > 0).map(r => [r[0], r[pref]]);
+      if (xs.length < 2) xs = ex.rows.filter(r => r[alt] > 0).map(r => [r[0], r[alt]]);
+      if (!xs.length) continue;
+      let iv;
+      if (K <= xs[0][0]) iv = xs[0][1];
+      else if (K >= xs[xs.length - 1][0]) iv = xs[xs.length - 1][1];
+      else {
+        let k = 1; while (xs[k][0] < K) k++;
+        const [k0, v0] = xs[k - 1], [k1, v1] = xs[k];
+        iv = v0 + (v1 - v0) * (K - k0) / (k1 - k0);
+      }
+      pts.push({ T: Te, w: iv * iv * Te });
+      // Spread vom nächstgelegenen Kurs gleicher Art
+      const o = kind === 'C' ? 1 : 5;
+      for (const r of ex.rows) {
+        if (r[o] == null || !(r[o + 1] > 0)) continue;
+        const dist = Math.abs(Math.log(r[0] / K)) + Math.abs(Math.log(Te / T));
+        if (dist < bestDist) { bestDist = dist; spread = r[o + 1] - r[o]; }
+      }
+    }
+    if (!pts.length) return null;
+    pts.sort((a, b) => a.T - b.T);
+    let iv;
+    if (T <= pts[0].T) iv = Math.sqrt(pts[0].w / pts[0].T);
+    else if (T >= pts[pts.length - 1].T) { const l = pts[pts.length - 1]; iv = Math.sqrt(l.w / l.T); }
+    else {
+      let k = 1; while (pts[k].T < T) k++;
+      const a = pts[k - 1], b = pts[k];
+      iv = Math.sqrt(Math.max(1e-8, a.w + (b.w - a.w) * (T - a.T) / (b.T - a.T)) / T);
+    }
+    return { iv, spread: spread || 0 };
+  }
+
+  // Kurs einer Option aus einem Schnappschuss: { bid, ask, mid, iv, delta } oder null
+  function quoteOf(row, kind) {
+    if (!row) return null;
+    const o = kind === 'C' ? 1 : 5;
+    const bid = row[o], ask = row[o + 1];
+    if (bid == null || ask == null || !(ask > 0) || ask < bid) return null;
+    return { bid, ask, mid: (bid + ask) / 2, iv: row[o + 2], delta: row[o + 3] };
+  }
+
+  // Beine aus der echten Optionskette des Tages i wählen
+  function buildLegsChain(ctx, i) {
+    const { cfg, dates, close, sig } = ctx;
+    const snap = ctx.snapAt[i];
+    if (!snap) return null;
+    const S = close[i], t = dates[i];
+    let best = null;
+    for (const ex of snap.exps) {
+      const dte = (ex.ms - t) / DAY_MS;
+      if (dte < 1) continue;
+      const diff = Math.abs(dte - cfg.dte);
+      if (!best || diff < best.diff) best = { ex, diff };
+    }
+    if (!best) return null;
+    const ex = best.ex, T = (ex.ms - t) / DAY_MS / YEAR_DAYS;
+    const legs = [];
+    for (let k = 0; k < cfg.legs.length; k++) {
+      const d = cfg.legs[k];
+      const L = { kind: d.kind, side: d.side, qty: d.qty, K: null };
+      if (d.kind === 'S') { L.entry = S; legs.push(L); continue; }
+      const cand = ex.rows.map(row => ({ K: row[0], qt: quoteOf(row, d.kind) })).filter(c => c.qt);
+      if (!cand.length) return null;
+      let pick;
+      const nearest = (target, list) => list.reduce((a, c) => Math.abs(c.K - target) < Math.abs(a.K - target) ? c : a);
+      if (d.mode === 'delta') {
+        const wd = cand.filter(c => c.qt.delta != null);
+        if (!wd.length) return null;
+        pick = wd.reduce((a, c) => Math.abs(Math.abs(c.qt.delta) - Math.abs(d.value)) < Math.abs(Math.abs(a.qt.delta) - Math.abs(d.value)) ? c : a);
+      } else if (d.mode === 'pct') {
+        pick = nearest(S * (1 + d.value / 100), cand);
+      } else {
+        const ref = legs[(d.ref || 1) - 1];
+        if (!ref || ref.K == null) throw new Error(`Bein ${k + 1}: Referenz-Bein ${d.ref} hat keinen Strike (muss eine Option weiter oben sein).`);
+        pick = nearest(ref.K + d.value, cand);
+        if (d.value !== 0 && pick.K === ref.K) {
+          const beyond = cand.filter(c => d.value > 0 ? c.K > ref.K : c.K < ref.K);
+          if (!beyond.length) return null;
+          pick = nearest(ref.K + d.value, beyond);
+        }
+      }
+      Object.assign(L, { K: pick.K, entry: pick.qt.mid, bid: pick.qt.bid, ask: pick.qt.ask, ivLast: pick.qt.iv > 0 ? pick.qt.iv : sig[i], spread: pick.qt.ask - pick.qt.bid });
+      legs.push(L);
+    }
+    const ivs = legs.filter(L => L.ivLast > 0).map(L => L.ivLast);
+    const sigma = sig[i] > 0 ? sig[i] : (ivs.length ? ivs.reduce((a, b) => a + b, 0) / ivs.length : NaN);
+    return { legs, exp: ex.ms, T, S, sigma };
   }
 
   // Beine für einen Einstieg am Tag i bestimmen und bewerten (je Einheit)
   function buildLegs(ctx, i) {
+    if (ctx.snapAt) return buildLegsChain(ctx, i);
     const { cfg, dates, close, r, q, sig } = ctx;
     const S = close[i], t = dates[i], sigma = sig[i];
     if (!(sigma > 0)) return null;
@@ -243,7 +379,8 @@
   function preview(data, userCfg, idx) {
     const ctx = makeContext(data, userCfg);
     let i = idx == null ? ctx.close.length - 1 : idx;
-    while (i > 0 && !(ctx.sig[i] > 0)) i--;
+    if (ctx.snapAt) while (i > 0 && !ctx.snapAt[i]) i--;
+    else while (i > 0 && !(ctx.sig[i] > 0)) i--;
     const b = buildLegs(ctx, i);
     if (!b) throw new Error('Keine Volatilität verfügbar.');
     const { legs, S, T, sigma } = b;
@@ -259,7 +396,7 @@
     for (let k = 0; k <= N; k++) {
       const x = lo + (hi - lo) * k / N;
       let now = 0;
-      for (const L of legs) now += L.side * L.qty * (L.kind === 'S' ? x : bs(L.kind, x, L.K, T / 2, r, q, legIV(cfg, sigma, x, L.K)).price) * 100;
+      for (const L of legs) now += L.side * L.qty * (L.kind === 'S' ? x : bs(L.kind, x, L.K, T / 2, r, q, L.ivLast || legIV(cfg, sigma, x, L.K)).price) * 100;
       curve.push({ x, expiry: payoffAt(legs, x, S), mid: now - cost0 });
     }
     // Breakevens auf feinem Raster
@@ -273,7 +410,7 @@
     for (const x of [0, S * 10, ...Ks]) { const v = payoffAt(legs, x, S); maxP = Math.max(maxP, v); maxL = Math.min(maxL, v); }
     const optPrem = legs.reduce((a, L) => a + (L.kind === 'S' ? 0 : L.side * L.qty * L.entry * 100), 0);
     return {
-      date: fmtDate(ctx.dates[i]), S, T, dte: Math.round(T * YEAR_DAYS), sigma, legs, curve, breakevens: be,
+      date: fmtDate(ctx.dates[i]), S, T, real: !!ctx.snapAt, dte: Math.round(T * YEAR_DAYS), sigma, legs, curve, breakevens: be,
       premium: -optPrem, margin: marginPerUnit(legs, S),
       maxProfit: up > 0 ? Infinity : maxP, maxLoss: up < 0 ? -Infinity : maxL
     };
@@ -287,10 +424,13 @@
     const endMs = cfg.endDate ? Date.parse(cfg.endDate + 'T00:00:00Z') : Infinity;
     let i0 = 0; while (i0 < dates.length && dates[i0] < startMs) i0++;
     let i1 = dates.length - 1; while (i1 >= 0 && dates[i1] > endMs) i1--;
-    if (cfg.ivMode !== 'fixed') i0 = Math.max(i0, cfg.hvLookback);
+    if (cfg.ivMode === 'hv') i0 = Math.max(i0, cfg.hvLookback);
+    while (i0 < i1 && !(sig[i0] > 0)) i0++;
+    if (ctx.snapAt) { let k = i0; while (k <= i1 && !ctx.snapAt[k]) k++; if (k > i1) throw new Error('Im gewählten Zeitraum gibt es keine Optionsketten.'); }
     if (i1 - i0 < 2) throw new Error('Zeitraum zu kurz (nach Abzug der Volatilitäts-Vorlaufzeit).');
 
-    const useIvr = cfg.ivMode === 'hv' && (cfg.ivrMin > 0 || cfg.ivrMax < 100);
+    const chain = !!ctx.snapAt, bidask = chain && cfg.fill === 'bidask';
+    const useIvr = cfg.ivMode !== 'fixed' && (cfg.ivrMin > 0 || cfg.ivrMax < 100);
     // IV-Rang: Lage der heutigen IV zwischen Minimum (0) und Maximum (100) der letzten ivrLookback Tage
     const ivRank = (i) => {
       const n = cfg.ivrLookback;
@@ -307,14 +447,32 @@
     const equity = [], bench = [], eqDates = [], trades = [], ivr = [];
     const S0 = close[i0];
 
-    function mark(p, S, T, sigma) {
+    // Bewertung zur Mitte: echte Kurse, wenn an diesem Tag ein Schnappschuss mit dem Strike existiert,
+    // sonst Black-Scholes mit der zuletzt bekannten IV des Beins
+    function mark(p, i, S, T, sigma) {
+      const snap = chain && T > 0 ? ctx.snapAt[i] : null;
       let v = 0;
       for (const L of p.legs) {
-        L.last = L.kind === 'S' ? S : bs(L.kind, S, L.K, T, r, q, legIV(cfg, sigma, S, L.K)).price;
+        if (L.kind === 'S') L.last = S;
+        else if (chain) {
+          const qt = snap ? quoteOf(snap.q.get(p.expiry + '|' + L.K), L.kind) : null;
+          L.q = qt; L.src = null;
+          if (qt) { L.last = qt.mid; if (qt.iv > 0) L.ivLast = qt.iv; L.spread = qt.ask - qt.bid; L.src = 'quote'; }
+          else {
+            const sf = snap ? surfaceQuote(snap, S, L.kind, L.K, p.expiry, dates[i]) : null;
+            if (sf) { L.ivLast = sf.iv; L.spread = sf.spread; L.src = 'surface'; }
+            L.last = bs(L.kind, S, L.K, T, r, q, L.ivLast || sigma).price;
+          }
+        } else L.last = bs(L.kind, S, L.K, T, r, q, legIV(cfg, sigma, S, L.K)).price;
         v += L.side * L.qty * L.last * 100 * p.units;
       }
       return v;
     }
+    const openFill = (L) => bidask ? (L.side > 0 ? L.ask : L.bid) : Math.max(0, L.entry + L.side * cfg.slippage);
+    const closeFill = (L) => bidask
+      ? (L.q ? (L.side > 0 ? L.q.bid : L.q.ask) : Math.max(0, L.last - L.side * (L.spread || 0) / 2))
+      : Math.max(0, L.last - L.side * cfg.slippage);
+    let quotedExits = 0, surfaceExits = 0;
     const sigmaFor = (i, p) => sig[i] > 0 ? sig[i] : p.iv;
     const yearsLeft = (p, t) => Math.max(0, (p.expiry - t) / DAY_MS / YEAR_DAYS);
 
@@ -334,12 +492,12 @@
       for (const L of p.legs) {
         if (L.kind === 'S') cost += L.side * L.qty * L.entry * 100 * units;
         else {
-          cost += L.side * L.qty * Math.max(0, L.entry + L.side * cfg.slippage) * 100 * units;
+          cost += L.side * L.qty * openFill(L) * 100 * units;
           optPrem += L.side * L.qty * L.entry * 100 * units;
           fees += Math.abs(L.qty) * units * cfg.commission;
         }
       }
-      p.entryValue = mark(p, b.S, b.T, b.sigma);
+      p.entryValue = mark(p, i, b.S, b.T, b.sigma);
       p.entryCost = cost; p.entryFees = fees;
       p.basis = Math.abs(optPrem);
       p.netPremium = -optPrem; // >0 = Einnahme (Credit), <0 = Ausgabe (Debit)
@@ -349,24 +507,28 @@
     function closePos(p, i, reason) {
       const S = close[i], t = dates[i];
       const expired = reason === 'Verfall';
-      mark(p, S, expired ? 0 : yearsLeft(p, t), sigmaFor(i, p));
+      mark(p, i, S, expired ? 0 : yearsLeft(p, t), sigmaFor(i, p));
       let proceeds = 0, fees = 0;
       for (const L of p.legs) {
         if (L.kind === 'S' || expired) proceeds += L.side * L.qty * L.last * 100 * p.units;
         else {
-          proceeds += L.side * L.qty * Math.max(0, L.last - L.side * cfg.slippage) * 100 * p.units;
+          proceeds += L.side * L.qty * closeFill(L) * 100 * p.units;
           fees += Math.abs(L.qty) * p.units * cfg.commission;
         }
       }
       cash += proceeds - fees;
       totalFees += fees;
       const pnl = proceeds - fees - p.entryCost - p.entryFees;
+      const opts = p.legs.filter(L => L.kind !== 'S');
+      let real = false;
+      if (chain) real = expired || opts.every(L => L.src === 'quote') ? 'quote' : opts.every(L => L.src) ? 'surface' : false;
+      if (real === 'quote') quotedExits++; else if (real === 'surface') surfaceExits++;
       trades.push({
         entry: fmtDate(dates[p.entryIdx]), exit: fmtDate(t), expiry: fmtDate(p.expiry),
         days: Math.round((t - dates[p.entryIdx]) / DAY_MS),
         Sentry: p.S, Sexit: S, iv: p.iv, units: p.units, margin: p.margin,
         legs: p.legs.map(L => ({ kind: L.kind, side: L.side, qty: L.qty, K: L.K, entry: L.entry, exit: L.last })),
-        premium: p.netPremium, pnl, reason,
+        premium: p.netPremium, pnl, reason, real,
         ret: p.basis > 0 ? pnl / p.basis : NaN
       });
       if (cfg.waitDays > 0) {
@@ -386,8 +548,9 @@
         const p = open[k];
         let reason = null;
         if (p.expiry <= t) reason = 'Verfall';
+        else if (chain && !ctx.snapAt[i] && !isLast) continue; // echte Kurse: Ausstiege nur an Tagen mit Optionskette
         else {
-          const pnl = mark(p, S, yearsLeft(p, t), sigmaFor(i, p)) - p.entryValue;
+          const pnl = mark(p, i, S, yearsLeft(p, t), sigmaFor(i, p)) - p.entryValue;
           const dte = Math.round((p.expiry - t) / DAY_MS);
           if (cfg.pt > 0 && p.basis > 0 && pnl >= cfg.pt / 100 * p.basis) reason = 'Gewinnziel';
           else if (cfg.sl > 0 && p.basis > 0 && pnl <= -cfg.sl / 100 * p.basis) reason = 'Stop-Loss';
@@ -406,7 +569,7 @@
         if (useIvr && !(rank >= cfg.ivrMin && rank <= cfg.ivrMax)) skippedIvr++;
         else {
           let val = 0, mUsed = 0;
-          for (const p of open) { val += mark(p, S, yearsLeft(p, t), sigmaFor(i, p)); mUsed += p.margin; }
+          for (const p of open) { val += mark(p, i, S, yearsLeft(p, t), sigmaFor(i, p)); mUsed += p.margin; }
           const p = tryOpen(i, cash + val, mUsed);
           if (p) {
             open.push(p);
@@ -418,7 +581,7 @@
       }
 
       let val = 0, mUsed = 0;
-      for (const p of open) { val += mark(p, S, yearsLeft(p, t), sigmaFor(i, p)); mUsed += p.margin; }
+      for (const p of open) { val += mark(p, i, S, yearsLeft(p, t), sigmaFor(i, p)); mUsed += p.margin; }
       const eq = cash + val;
       if (eq > 0) maxMarginPct = Math.max(maxMarginPct, mUsed / eq);
       posDays += open.length;
@@ -428,7 +591,7 @@
     }
 
     const stats = computeStats(cfg.capital, eqDates, equity, bench, trades, totalFees);
-    Object.assign(stats, { skippedMargin, skippedIvr, maxMarginPct, avgOpen: posDays / equity.length });
+    Object.assign(stats, { skippedMargin, skippedIvr, maxMarginPct, avgOpen: posDays / equity.length, chain, quotedExits, surfaceExits });
     return { cfg, dates: eqDates, equity, bench, trades, ivr, stats };
   }
 
@@ -511,6 +674,7 @@
     const find = (names) => { for (const n of names) { const i = cols.indexOf(n); if (i >= 0) return i; } return -1; };
     let di = find(['date', 'datum', 'time', 'timestamp', 'day']);
     let ci = find(['adj close', 'adj_close', 'adjclose', 'adjusted close', 'close', 'schluss', 'schlusskurs', 'zuletzt', 'price', 'kurs']);
+    const vi = find(['iv', 'implied volatility', 'impl. vola', 'iv_current']);
     if (di < 0) di = 0;
     if (ci < 0) ci = cols.length > 4 ? 4 : cols.length - 1;
     const rows = [];
@@ -518,16 +682,20 @@
       const p = lines[k].split(sep);
       const t = parseDate(p[di] || '');
       const c = parseNum(p[ci] || '', decComma);
-      if (isFinite(t) && c > 0) rows.push([t, c]);
+      let v = vi >= 0 ? parseNum(p[vi] || '', decComma) : NaN;
+      if (v > 3) v /= 100; // Prozentangabe
+      if (isFinite(t) && c > 0) rows.push([t, c, v > 0 ? v : NaN]);
     }
     if (rows.length < 3) throw new Error('Keine gültigen Datum/Kurs-Zeilen gefunden.');
     rows.sort((a, b) => a[0] - b[0]);
-    const dates = [], close = [];
-    for (const [t, c] of rows) {
-      if (dates.length && dates[dates.length - 1] === t) { close[close.length - 1] = c; continue; }
-      dates.push(t); close.push(c);
+    const dates = [], close = [], iv = [];
+    for (const [t, c, v] of rows) {
+      if (dates.length && dates[dates.length - 1] === t) { close[close.length - 1] = c; iv[iv.length - 1] = v; continue; }
+      dates.push(t); close.push(c); iv.push(v);
     }
-    return { dates, close };
+    const out = { dates, close };
+    if (iv.some(v => v > 0)) out.iv = iv;
+    return out;
   }
 
   const api = { bs, normCdf, normInv, strikeForDelta, rollingHV, autoStrikeStep, backtest, preview, marginPerUnit, payoffAt, demoData, parseCSV, parseDate, fmtDate, DEFAULTS, DAY_MS };
