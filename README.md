@@ -21,6 +21,8 @@ Web-App (PWA) zum Backtesten von Optionsstrategien. Sie läuft in Safari auf dem
 
 Lokal testen: `cd docs && python3 -m http.server`, dann `http://localhost:8000` öffnen.
 
+Weiterentwickeln per Chat: siehe [CHAT-ANLEITUNG.md](CHAT-ANLEITUNG.md).
+
 ### Tests
 ```
 node --test tests/*.test.js
