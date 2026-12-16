@@ -1,0 +1,26 @@
+[
+ {
+  "symbol": "AAPL",
+  "from": "2019-01-02",
+  "to": "2026-12-14",
+  "days": 1988,
+  "snapshots": 1332,
+  "source": "DoltHub post-no-preference/stocks + options"
+ },
+ {
+  "symbol": "DIA",
+  "from": "2019-01-02",
+  "to": "2026-12-14",
+  "days": 1989,
+  "snapshots": 1331,
+  "source": "DoltHub post-no-preference/stocks + options"
+ },
+ {
+  "symbol": "SPY",
+  "from": "2019-01-02",
+  "to": "2026-12-14",
+  "days": 1997,
+  "snapshots": 1327,
+  "source": "DoltHub post-no-preference/stocks + options"
+ }
+]

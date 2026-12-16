@@ -1,0 +1,49 @@
+// Tests des Kommandozeilen-Testers tools/bt.js (nutzt die echten Daten in docs/data)
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const E = require('../docs/engine.js');
+const BT = require('../tools/bt.js');
+
+const haveData = fs.existsSync(path.join(__dirname, '..', 'docs', 'data', 'SPY.csv'));
+
+test('Vorlagen kommen aus der Engine', () => {
+  assert.ok(E.PRESETS.csp && E.PRESETS.ic.legs.length === 4);
+  assert.strictEqual(E.describeLegs(E.PRESETS.ic.legs), '−P +P −C +C');
+  // Vorlage setzt Beine und Ausstieg, ausdrückliche Werte gehen vor
+  const c = BT.applyCfg(BT.APP_BASIS, { preset: 'lc', sl: '30,5' });
+  assert.strictEqual(c.legs[0].kind, 'C');
+  assert.strictEqual(c.pt, 100);
+  assert.strictEqual(c.sl, 30.5);
+});
+
+test('Einzellauf entspricht direktem Engine-Aufruf', { skip: !haveData }, () => {
+  const cfg = BT.applyCfg(BT.APP_BASIS, { preset: 'csp', dte: 30 });
+  const a = BT.run('SPY', cfg);
+  const d = E.parseCSV(fs.readFileSync(path.join(__dirname, '..', 'docs', 'data', 'SPY.csv'), 'utf8'));
+  d.chain = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'data', 'SPY.chain.json'), 'utf8'));
+  const b = E.backtest(d, cfg);
+  assert.strictEqual(a.trades, b.stats.trades);
+  assert.strictEqual(a.cagr, b.stats.cagr);
+  assert.match(BT.resultText(a, cfg), /^OPTBT-ERGEBNIS/);
+});
+
+test('Testauftrag rechnet das Raster und prüft die Besten', { skip: !haveData }, () => {
+  const txt = BT.auftrag({
+    format: 'optbt-auftrag-1', basis: { preset: 'csp', endDate: '2021-12-31' }, symbole: ['SPY'],
+    varianten: { 'bein1.value': [0.2, 0.3], dte: [30, 45] }, top: 2, mindestTrades: 5,
+    zeitraeume: [{ von: '', bis: '2020-06-30' }]
+  });
+  assert.match(txt, /^OPTBT-REPORT/);
+  assert.match(txt, /4 Varianten × 1 Symbol/);
+  assert.strictEqual((txt.match(/^### /gm) || []).length, 2);
+  const j = JSON.parse(txt.match(/JSON für die App: (\{.*\})/)[1]);
+  assert.strictEqual(j.format, 'optbt-1');
+  assert.ok('dte' in j && 'capital' in j && j.legs.length === 1);
+});
+
+test('AAPL-Daten sind split-bereinigt', { skip: !haveData }, () => {
+  const d = E.parseCSV(fs.readFileSync(path.join(__dirname, '..', 'docs', 'data', 'AAPL.csv'), 'utf8'));
+  for (let i = 1; i < d.close.length; i++) assert.ok(d.close[i] / d.close[i - 1] > 0.7, 'Kurssprung am ' + E.fmtDate(d.dates[i]));
+});

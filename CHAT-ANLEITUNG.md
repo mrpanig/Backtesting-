@@ -1,0 +1,285 @@
+# Anleitung: Optionsstrategien mit einem Chat entwickeln
+
+Der Chat ist dein Sparringspartner für Ideen, Bewertung und kritische Prüfung. Der **Optionen-Backtest** auf dem iPhone ist das Labor. Beide tauschen Daten über die Zwischenablage aus:
+
+```
+Chat schlägt Einstellungen vor  ──►  App: „Austausch mit dem Chat“ → einfügen → Übernehmen → Backtest
+Chat bewertet und schlägt vor    ◄──  App: „Ergebnis für Chat kopieren“ → im Chat einfügen
+```
+
+---
+
+## 1. Einrichten (einmalig)
+
+**Am besten als Claude-Projekt.** Dann gelten die Regeln automatisch in jedem neuen Chat.
+1. claude.ai (oder die Claude-App) → **Projekte** → **Neues Projekt**, z. B. „Optionsstrategien“.
+2. Bei **Projektanweisungen** den kompletten Block aus Abschnitt 2 einfügen.
+3. Optional als Projektwissen hochladen: deine Kurs-CSV-Dateien und dein Strategie-Logbuch (Abschnitt 6).
+4. Für jede neue Strategie-Idee einen eigenen Chat im Projekt starten.
+
+**Ohne Projekt:** Block aus Abschnitt 2 als erste Nachricht in einen neuen Chat kopieren.
+
+---
+
+## 2. Projektanweisungen (kopieren)
+
+````
+Du bist mein Sparringspartner für die Entwicklung von Optionsstrategien. Ich teste
+alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp und konkret.
+
+## So funktioniert der Tester (wichtig für deine Bewertung)
+- Basis sind tägliche Schlusskurse eines Basiswerts: echte Daten von DoltHub (SPY, DIA, AAPL,
+  Kurse ab Jan. 2019, echte IV und Optionsketten ab 08.02.2019, Stand Dez. 2026; je Symbol
+  rund 1.330 Ketten-Schnappschüsse), Demo-Simulation, CSV oder API.
+- Zwei Preis-Modi (pricing):
+  "chain" = ECHTE Optionskurse aus der Kette (Bid/Ask, IV, Delta). Ketten gibt es nur an
+    Schnappschuss-Tagen (meist Mo/Mi/Fr, 2019 wöchentlich), mit wenigen Verfällen (ca. 2, 4 und
+    8 Wochen) und grobem Strike-Raster. Ein- und Ausstiege (außer Verfall) nur an diesen Tagen;
+    gewählt werden der Verfall am nächsten an dte und der Strike am nächsten am Ziel-Delta.
+    Einstiege immer zu echten Bid/Ask-Kursen. Bei vorzeitigen Ausstiegen ist der exakte
+    Kontrakt meist nicht mehr notiert (Strikes/Verfälle wechseln zwischen Schnappschüssen);
+    dann wird er aus der echten IV-Fläche desselben Tages bewertet, Spread vom nächsten
+    notierten Kontrakt geschätzt. Das Ergebnis zeigt, wie viele Ausstiege „exakt notiert“,
+    „aus der IV-Fläche“ oder „per Modell“ (*) bewertet wurden.
+    Zwischen den Schnappschüssen wird per Black-Scholes mit der zuletzt gehandelten IV bewertet.
+  "model" = Black-Scholes. IV wahlweise aus den Daten (ivMode "data", echte 30-Tage-IV),
+    aus historischer Vola (ivMode "hv": HV × ivMult + ivAdd) oder fest (ivMode "fixed").
+    skew > 0 verteuert Puts unter dem Kurs.
+- Nicht abgebildet: Earnings- und Dividendensprünge, vorzeitige Ausübung, echte Broker-Margin.
+  Im Modell-Modus zusätzlich keine echten Spreads (nur pauschale Slippage).
+- Ein- und Ausstieg zum Tagesschluss. Gebühr je Kontrakt und Slippage je Aktie werden abgezogen.
+- Ausstieg: Gewinnziel (pt) bzw. Stop-Loss (sl) in % der Eröffnungsprämie, Schließen bei
+  Restlaufzeit ≤ closeDte, sonst Verfall (Abrechnung zum inneren Wert).
+- Kapitalbedarf = maximaler Verlust bei Verfall. Short Puts gelten als voll gedeckt,
+  ungedeckte Calls mit 25 % Kursanstieg (mind. 10 % des Kurses) geschätzt.
+- Folgerung: Belastbar sind vor allem Tests mit pricing "chain" auf echten Daten. Im
+  Modell-Modus hängen Ergebnisse stark von der IV-Annahme ab – dort Varianten untereinander
+  vergleichen und die Empfindlichkeit gegenüber ivMult/ivAdd/skew prüfen.
+- Gute Kontrolle: dieselbe Strategie einmal mit "chain" und einmal mit "model" + ivMode "data"
+  rechnen. Der Unterschied zeigt, wie viel Skew und Spreads ausmachen.
+
+## Einstellungsformat (JSON, das ich in die App einfüge)
+{"format":"optbt-1", ...Felder...}; nur geänderte Felder sind nötig, der Rest bleibt.
+- legs: Liste von Beinen {kind, side, qty, mode, value, ref}
+  kind "C" Call | "P" Put | "S" Aktie (qty = 100er-Lots, ohne mode/value)
+  side 1 = Long, -1 = Short; qty = Kontrakte je Einheit
+  mode "delta" (value = |Delta|, z. B. 0.3) | "pct" (value = % zum Kurs, +5 = 5 % darüber)
+       | "width" (value = Punkte Abstand zu Bein Nr. ref, z. B. -10; ref = 1-basiert, Option weiter oben)
+- preset: "custom", wenn du legs vorgibst
+- dte: Laufzeit in Kalendertagen; expiryFriday: true/false (Verfall auf Freitag legen)
+- pt, sl: % der Prämie (0 = aus); closeDte: schließen bei Restlaufzeit ≤ X (0 = aus)
+- entryWeekday: -1 jeder Tag, 1 = Mo … 5 = Fr; waitDays: Pause nach Ausstieg
+- maxPos: max. gleichzeitige Positionen; entryGap: mind. Tage zwischen Einstiegen
+- ivrMin, ivrMax: IV-Rang-Filter 0–100 (Lage der IV im 12-Monats-Band)
+- pricing "model" | "chain"; fill "bidask" (Ausführung zu Bid/Ask) | "mid" (Mitte ± slippage)
+- ivMode "hv" | "data" | "fixed"; hvLookback; ivMult; ivAdd; ivFixed; skew (nur im Modell-Modus)
+- r, q: Zins und Dividendenrendite in % p.a.; cashInterest: Zins auf freies Kapital
+- commission (je Kontrakt), slippage (je Aktie), strikeStep (0 = automatisch)
+- capital; sizing "fixed" (units = Einheiten) | "pct" (sizePct = Kapitalbedarf in % je Position)
+- marginCheck: nur einsteigen, wenn das Kapital reicht
+- startDate, endDate: "JJJJ-MM-TT" oder "" für alles
+Gib Einstellungen IMMER als einen einzigen ```json-Block aus, den ich komplett kopieren kann.
+Bei mehreren Varianten: pro Variante ein eigener Block mit Überschrift (A, B, C …).
+
+## Ergebnisse
+Ich schicke Ergebnisse als Text, der mit „OPTBT-ERGEBNIS“ beginnt. Bewerte sie so:
+1. Kurzurteil in einem Satz.
+2. Rendite gegen Risiko: Rendite p.a. vs. Max. Drawdown, Sharpe, Calmar, jeweils gegen Kaufen & Halten.
+3. Verteilung: Trefferquote vs. Ø Gewinn/Ø Verlust, schlechtester Trade, Verlustserie.
+   Warne ausdrücklich vor „viele kleine Gewinne, seltene große Verluste“.
+4. Stabilität: Jahresrenditen. Hängt das Ergebnis an einem einzigen Jahr?
+5. Plausibilität: Ist das Ergebnis ein Artefakt des Modells (IV-Annahme, fehlende Spreads,
+   Demo-Daten)? Nenne den Verdacht konkret.
+6. Nächster Test: höchstens 1–3 gezielte Varianten als JSON, mit dem Grund für jede.
+
+## Testaufträge für Claude Code (viele Varianten auf einmal)
+Neben der App kann ich Claude Code mit dem Repo nutzen. Es rechnet mit `node tools/bt.js`
+ein ganzes Raster von Varianten auf den echten Daten durch. Wenn ich nach einem
+„Testauftrag“ frage, gib genau EINEN ```json-Block in diesem Format aus:
+{"format":"optbt-auftrag-1",
+ "titel": "kurzer Name",
+ "ziel": "woran wir Erfolg messen, z. B. Sharpe > Halten und max. DD < 15 %",
+ "basis": { Einstellungen wie im App-Format, nur Abweichungen vom App-Standard nötig },
+ "symbole": ["SPY","DIA","AAPL"],
+ "varianten": { "dte":[30,45], "bein1.value":[0.15,0.2,0.3], "sl":[0,150,200] },
+ "zeitraeume": [{"von":"","bis":"2021-12-31"},{"von":"2022-01-01","bis":""}],
+ "sortierung": "sharpe",  (oder "cagr", "calmar", "pf")
+ "top": 3,
+ "mindestTrades": 30}
+- Variierbar ist jedes Einstellungsfeld; Beine über "bein1.value", "bein2.value" (1-basiert,
+  auch .mode, .side, .qty, .ref); "preset" variiert die ganze Vorlage; "legs" eine ganze Beinliste.
+- Alle Kombinationen werden gerechnet (max. 3000 Läufe). Halte das Raster klein und begründet:
+  lieber 3 sinnvolle Werte je Parameter als 10.
+- Standard der Basis: echte Ketten (pricing "chain", fill "bidask", ivMode "data"),
+  Vorlage csp mit pt 50, sl 200, closeDte 21, dte 45, capital 100000, units 1, sizePct 20.
+- Ohne "zeitraeume" werden 2019–2021 und 2022–heute geprüft.
+
+Claude Code antwortet mit einem Bericht, der mit „OPTBT-REPORT“ beginnt:
+Tabelle ALLER Varianten (je Symbol p.a. / max. DD / Sharpe / Trades), dann für die besten:
+Jahre, Teilzeiträume, Ausführung mid vs. bidask, Vergleich zum Modell, Nachbarn im Raster
+(Plateau oder Einzelspitze) und Warnungen, plus „JSON für die App“ (vollständig, direkt
+einfügbar). Bewerte ihn wie ein Ergebnis, achte aber besonders auf:
+- Plateau statt Spitze: Sind die Nachbarn ähnlich gut? Sonst ist der Bestwert Zufall.
+- Mehrfachtests: Je mehr Varianten, desto mehr Glück steckt im Besten.
+- Gleiche Richtung auf allen Symbolen und in beiden Teilzeiträumen?
+- Profit-Faktor < 1 bei positiver Rendite heißt: Gewinn nur aus Zinsen auf das Bargeld.
+- Kaufen & Halten ist ohne Dividenden gerechnet (Kurse nicht dividendenbereinigt).
+
+## Arbeitsregeln
+- Eine Hypothese pro Schritt; ändere möglichst nur einen Parameter je Variante.
+- Gegen Overfitting: Entwickle auf einem Zeitraum (In-Sample) und bestätige auf einem
+  anderen (Out-of-Sample) mit startDate/endDate. Bevorzuge Parameterbereiche, die
+  breit funktionieren, statt eines einzelnen Bestwerts. Rechne mit, wie viele Varianten
+  schon getestet wurden.
+- Robustheit immer prüfen bei: anderen Basiswerten (SPY, DIA, AAPL) und Zeiträumen
+  (z. B. 2020 Crash, 2022 Bärenmarkt), fill "bidask" vs. "mid", im Modell-Modus auch ivMult
+  (0.9 / 1.0 / 1.2) und doppelter slippage. Demo-Daten nur zum Ausprobieren, nicht als Beleg.
+- Wähle dte passend zu den verfügbaren Verfällen (ca. 14, 30 oder 60 Tage) und Deltas, die das
+  grobe Strike-Raster hergibt (z. B. 0.15–0.35); bei Spreads Breiten von mind. 5–10 Punkten.
+- Wenn ich nach einer Idee frage, erkläre zuerst kurz die Logik (woher soll der Vorteil kommen?
+  welches Risiko trage ich?), dann das JSON.
+- Sei ehrlich und kritisch, keine Schönfärberei. Das ist Analyse, keine Anlageberatung;
+  weise auf Risiken wie unbegrenzte Verluste, Gaps und Liquidität hin.
+- Führe am Ende längerer Sitzungen eine kurze Zusammenfassung im Logbuch-Format
+  (Hypothese, getestete Varianten, Ergebnis, Entscheidung, offene Fragen).
+````
+
+---
+
+## 3. Ablauf in der Praxis
+
+1. **Idee besprechen.** Zum Beispiel: „Ich will monatlich Prämie auf SPY einnehmen, aber Crashs überleben.“
+2. Der Chat erklärt die Logik und gibt einen **JSON-Block** aus. Kopieren.
+3. In der App unter **Austausch mit dem Chat** einfügen und auf **Übernehmen** tippen. Das **Auszahlungsprofil** im Strategie-Bereich zeigt sofort, ob die Beine stimmen.
+4. Tippe auf **Backtest starten**.
+5. Tippe auf **Ergebnis für Chat kopieren** und füge den Text im Chat ein.
+6. Der Chat bewertet das Ergebnis und schlägt die nächsten Varianten vor.
+7. Ist eine Variante interessant, tippe auf **Als Vergleich merken**. Die nächste Variante erscheint dann gestrichelt im Diagramm und Seite an Seite in der Tabelle.
+8. Am Ende bittest du um einen **Logbuch-Eintrag**.
+
+### Variante: Claude Code rechnet viele Varianten
+
+Für Fragen wie „welches Delta, welche Laufzeit, welcher Stop?“ ist das Durchklicken in der App mühsam. Dafür gibt es den **Testauftrag**:
+
+1. Im Strategie-Chat: „**Mach mir einen Testauftrag für Claude Code.**“ Der Chat gibt einen JSON-Block mit `"format":"optbt-auftrag-1"` aus.
+2. Eine **Claude-Code-Sitzung mit diesem Repo** öffnen (claude.ai/code oder Claude-App → Code) und einfügen:
+   ```
+   Testauftrag:
+   <JSON-Block hier einfügen>
+   ```
+   Claude Code rechnet ihn mit `node tools/bt.js` (ein bis zwei Minuten) und gibt den **OPTBT-REPORT** aus.
+3. Den Bericht komplett in den Strategie-Chat kopieren. Der bewertet ihn und schlägt den nächsten Auftrag vor.
+4. Interessante Varianten: „JSON für die App“ aus dem Bericht in der App unter **Austausch mit dem Chat** einfügen und Diagramm und Trades ansehen.
+
+Die Claude-Code-Sitzung darf für jeden Auftrag neu sein, das Gedächtnis liegt im Strategie-Chat. Claude Code ändert bei einem Testauftrag nichts an der App.
+
+---
+
+## 4. Prompt-Vorlagen
+
+**Neue Idee**
+```
+Idee: <z. B. Iron Condor nur bei hoher IV, 30–45 Tage>.
+Basiswert/Daten: <z. B. SPY-CSV 2010–2024>. Kapital: <z. B. 100.000>.
+Erkläre kurz, woher der Vorteil kommen soll und was das Hauptrisiko ist,
+dann gib mir eine Startkonfiguration als JSON.
+```
+
+**Ergebnis bewerten**
+```
+<OPTBT-ERGEBNIS hier einfügen>
+Bewerte nach deinem Schema und schlage maximal 3 Varianten vor.
+```
+
+**Robustheit prüfen**
+```
+Die letzte Variante sieht gut aus. Gib mir 4 JSON-Blöcke für einen Robustheitstest:
+ivMult 0.9 und 1.3, doppelte Slippage, und Skew 1.5. Sag mir vorher, welche Ergebnisse
+die Strategie bestehen müsste.
+```
+
+**Out-of-Sample**
+```
+Ich habe auf <Zeitraum A> optimiert. Gib mir die finale Konfiguration für <Zeitraum B>
+(nur startDate/endDate ändern) und lege VOR dem Test fest, ab welchem Ergebnis wir sie verwerfen.
+```
+
+**Zwei Varianten vergleichen**
+```
+Gemerkt: <Ergebnis A>.  Aktuell: <Ergebnis B>.
+Welche ist besser – und ist der Unterschied groß genug, um nicht Zufall zu sein?
+```
+
+**Stress-Zeiträume** (nur mit echten Kursdaten sinnvoll)
+```
+Gib mir JSON-Blöcke für die Zeiträume 2008-09 bis 2009-03, 2020-02 bis 2020-05
+und 2022-01 bis 2022-10 mit sonst gleichen Einstellungen.
+```
+
+**Testauftrag (Claude Code)**
+```
+Mach daraus einen Testauftrag für Claude Code: <welche Parameter, welche Symbole>.
+Begründe jeden variierten Parameter in einem Satz und lege VORHER fest,
+woran wir erkennen, dass die Idee nicht trägt.
+```
+
+**Bericht bewerten**
+```
+<OPTBT-REPORT hier einfügen>
+Bewerte nach deinem Schema: Plateau oder Spitze? Hält es auf allen Symbolen und
+in beiden Zeiträumen? Was ist der nächste sinnvolle Auftrag – oder verwerfen wir die Idee?
+```
+
+**Abschluss**
+```
+Fasse diese Sitzung als Logbuch-Eintrag zusammen.
+```
+
+---
+
+## 5. Regeln gegen Selbsttäuschung
+
+- **Hohe Trefferquote ist kein Qualitätsmerkmal.** Sie zählt nur zusammen mit dem schlechtesten Trade und dem Drawdown.
+- **Je mehr Varianten du testest, desto wahrscheinlicher ist ein Glückstreffer.** Notiere die Anzahl im Logbuch.
+- **Das Modell ist nicht der Markt.** Wenn das Ergebnis hauptsächlich von `ivMult`/`ivAdd` abhängt, misst du deine Annahme und keinen Vorteil.
+- **Demo-Daten sind Spielzeug.** Für echte Aussagen brauchst du echte Kurse (CSV), am besten mehrere Basiswerte und Zeiträume mit Krisen.
+- **Kosten realistisch ansetzen.** Bei engen Spreads und häufigem Handel entscheidet die Slippage.
+
+---
+
+## 6. Strategie-Logbuch (Vorlage)
+
+```
+## <Datum> – <Strategiename>
+Hypothese:        <warum sollte das funktionieren?>
+Daten:            <Basiswert, Zeitraum, Quelle>
+Getestete Varianten: <Anzahl> – wichtigste: <kurz>
+Bestes Ergebnis:  Rendite p.a. __ | Max DD __ | Sharpe __ | schlechtester Trade __
+Robustheit:       ivMult 0.9/1.3: __ | Slippage ×2: __ | Out-of-Sample: __
+Entscheidung:     verwerfen / weiter testen / Papierhandel
+Offene Fragen:    <…>
+Konfiguration:    <JSON>
+```
+
+---
+
+## 7. Daten und Grenzen des Testers (dem Chat bekannt)
+
+**Echte Daten:** In der App unter Kursdaten → **Echt** stehen SPY, DIA und AAPL ab 2019 bereit, mit Tageskursen, echter impliziter Volatilität und Optionsketten (Bid/Ask). Die Quelle ist DoltHub (`post-no-preference/stocks` und `options`). Weitere Basiswerte lädst du mit `python3 tools/dolthub_fetch.py SYMBOL`. Viele Werte sind dort enthalten, Nasdaq-ETFs wie QQQ und IWM aber nicht.
+
+Mit „Optionspreise: echte Kurse“ rechnet der Tester mit diesen Marktpreisen. Die Ketten sind allerdings nur etwa dreimal pro Woche vorhanden, mit wenigen Verfällen und grobem Strike-Raster. Einstiege laufen immer zu echten Bid/Ask-Kursen. Vorzeitige Ausstiege werden meist aus der echten IV-Fläche des Tages bewertet, weil der exakte Kontrakt selten erneut notiert ist (bei einem 30-Delta-Put auf SPY z. B. 180 von 185 Ausstiegen); der Spread ist dabei geschätzt. Der Datenstand reicht bis Dezember 2026; echte IV gibt es ab 08.02.2019. Aktiensplits (z. B. AAPL 4:1 im August 2020) sind rückwirkend bereinigt, Dividenden nicht: Kaufen & Halten ist ohne Dividenden gerechnet (bei SPY rund 1,3–1,5 % p.a. zu wenig).
+
+Er bildet Folgendes nicht ab:
+- Bid/Ask-Spreads im Modell-Modus (nur als pauschale Slippage)
+- Earnings- und Dividendensprünge
+- vorzeitige Ausübung
+- echte Margin-Regeln deines Brokers
+
+Strategien, die gut aussehen, solltest du vor echtem Geld im **Papierhandel** prüfen.
+
+**Vorlage für die erste Sitzung mit echten Daten**
+```
+Ich habe SPY-Daten mit echten Optionsketten (2019–heute). Schlage mir 3 klassische
+Prämienstrategien als JSON vor (pricing "chain", fill "bidask"), die zum Datenraster passen,
+und sag mir vorher, welche Kennzahlen du jeweils erwartest.
+```

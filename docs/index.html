@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Optionen-Backtest</title>
+<meta name="claude:search" content="Mobile Web-App zum Backtesten von Optionsstrategien wie Cash-Secured Put, Covered Call, Spreads, Iron Condor und Straddle. Man lädt Kursdaten (Demo, CSV oder API), stellt Beine, Laufzeit, Ausstiegsregeln und Kosten ein und sieht Kapitalkurve, Kennzahlen und Trade-Liste. Schlichtes Datenblatt-Design mit kobaltblauer Titelleiste, für das iPhone optimiert.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Opt-Backtest">
+<meta name="theme-color" content="#1240e0">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#0b0b10,#e8ebf7);--mute:light-dark(#5a5f73,#99a0bb);--zone:light-dark(#eef2ff,#131a33);--line:light-dark(#d5dcf5,#24305a);--blue:#1240e0;--acc:light-dark(#1240e0,#7d9bff);--pos:light-dark(#0a7a45,#4fd39a);--neg:light-dark(#c4262e,#ff7a80);--bench:light-dark(#9aa1b8,#5d6687);--cmp:light-dark(#b5179e,#f27fd6)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip;padding-bottom:calc(88px + env(safe-area-inset-bottom))}
+h1,h2,h3,.big{font-family:"Space Grotesk",Inter,system-ui,sans-serif}
+header{background:var(--blue);color:#fff;padding:calc(14px + env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 18px max(16px,env(safe-area-inset-left))}
+header h1{margin:0;font-size:34px;line-height:1.05;font-weight:600}
+header p{margin:6px 0 0;opacity:.85;font-size:14px}
+main{max-width:1240px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left));display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){main{grid-template-columns:minmax(0,380px) minmax(0,1fr);align-items:start}#cfg{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}}
+section{margin-top:16px}
+details{background:var(--zone);border-radius:10px;margin-bottom:10px}
+summary{cursor:pointer;padding:12px 14px;font:600 17px "Space Grotesk",Inter,sans-serif;list-style:none;display:flex;justify-content:space-between;min-height:44px;align-items:center}
+summary::after{content:"+";font-size:22px;color:var(--acc)}details[open] summary::after{content:"–"}
+summary small{font:400 13px Inter,sans-serif;color:var(--mute);margin-inline-start:auto;margin-inline-end:10px;text-align:end}
+.body{padding:0 14px 14px;display:grid;gap:10px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+label{display:grid;gap:3px;font-size:13px;color:var(--mute)}
+label.chk{display:flex;align-items:center;gap:8px;font-size:15px;color:var(--ink);min-height:44px}
+input,select,button{font:16px Inter,system-ui,sans-serif;color:var(--ink)}
+input:not([type=checkbox]),select{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--blue)}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button{min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
+button.pri{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:transparent}.seg button[aria-pressed=true]{background:var(--blue);color:#fff}
+.note{font-size:13px;color:var(--mute);margin:0}
+.status{font-size:14px;padding:8px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--line)}
+.status.err{border-color:var(--neg);color:var(--neg)}
+.leg{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;display:grid;gap:8px}
+.leg header{all:unset;display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.leg header button{min-height:36px;padding:4px 10px;font-size:14px}
+.leg .row{grid-template-columns:repeat(3,minmax(0,1fr))}
+#runbar{position:fixed;inset:auto 0 0 0;padding:10px max(16px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-top:1px solid var(--line);z-index:5}
+#runbar button{width:100%;max-width:600px;display:block;margin:0 auto;font-size:18px;min-height:52px}
+#out h2{font-size:clamp(26px,6vw,40px);line-height:1.05;margin:16px 0 4px;font-weight:600}
+#out .sub{color:var(--mute);margin:0 0 14px;font-size:14px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));border-top:2px solid var(--ink);border-bottom:1px solid var(--line)}
+.kpi{padding:10px 8px 12px 0}
+.kpi b{display:block;font:600 26px/1.1 "Space Grotesk",Inter,sans-serif}
+.kpi span{font-size:13px;color:var(--mute)}
+.kpi i{font-style:normal;font-size:13px;color:var(--mute);display:block}
+.pos{color:var(--pos)}.neg{color:var(--neg)}
+.chart{position:relative;margin-top:14px;touch-action:pan-y}
+.chart svg{display:block;width:100%}
+.chart text{fill:var(--mute);font:12px Inter,sans-serif}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--mute);margin-top:6px}
+.legend span::before{content:"";display:inline-block;width:14px;height:3px;margin-inline-end:6px;vertical-align:middle;background:var(--c)}
+#tip{position:absolute;top:4px;pointer-events:none;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:13px;display:none;white-space:nowrap;box-shadow:0 2px 8px #0002}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:start;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:13px}
+td.n{text-align:end;font-variant-numeric:tabular-nums}
+.bars{display:grid;gap:6px;margin-top:8px}
+.bar{display:grid;grid-template-columns:8.5em minmax(0,1fr) 3.5em;gap:8px;align-items:center;font-size:14px}
+.bar div{height:14px;background:var(--acc);border-radius:3px}
+textarea{width:100%;font:14px ui-monospace,Menlo,monospace;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+h3.mini{font-size:15px;margin:8px 0 0}
+#poSvg{display:block;width:100%}#poSvg text{fill:var(--mute);font:12px Inter,sans-serif}
+.cmp td.n,.yrs td.n{white-space:nowrap}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.empty{padding:40px 0;color:var(--mute)}
+.empty b{display:block;font:600 24px "Space Grotesk",Inter,sans-serif;color:var(--ink);margin-bottom:6px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header>
+  <h1>Optionen-Backtest</h1>
+  <p>Strategien auf historischen Kursen testen – Preise per Black-Scholes modelliert.</p>
+</header>
+
+<main>
+<div id="cfg">
+<section>
+<details open>
+  <summary>Kursdaten <small id="dataSum"></small></summary>
+  <div class="body">
+    <div class="seg" role="group" aria-label="Datenquelle">
+      <button type="button" data-src="dolt">Echt</button>
+      <button type="button" data-src="demo">Demo</button>
+      <button type="button" data-src="csv">CSV</button>
+      <button type="button" data-src="api">Online</button>
+    </div>
+    <div data-pane="dolt" class="body" style="padding:0" hidden>
+      <p class="note">Echte Tageskurse, implizite Volatilität und Optionsketten mit Bid/Ask (Quelle: DoltHub, Datenbanken post-no-preference/stocks und options). Ketten gibt es meist montags, mittwochs und freitags.</p>
+      <label>Basiswert<select id="doltSym"></select></label>
+      <button type="button" id="doltBtn">Daten laden</button>
+    </div>
+    <div data-pane="demo" class="body" style="padding:0" hidden>
+      <p class="note">Simulierter Kursverlauf mit wechselnden Volatilitätsphasen – zum Ausprobieren.</p>
+      <div class="row">
+        <label>Jahre<input id="demoYears" inputmode="decimal" value="8"></label>
+        <label>Startkurs<input id="demoStart" inputmode="decimal" value="400"></label>
+        <label>Trend % p.a.<input id="demoDrift" inputmode="decimal" value="8"></label>
+        <label>Vola %<input id="demoVol" inputmode="decimal" value="18"></label>
+        <label>Seed<input id="demoSeed" inputmode="numeric" value="42"></label>
+      </div>
+      <button type="button" id="demoBtn">Demo-Daten erzeugen</button>
+    </div>
+    <div data-pane="csv" class="body" style="padding:0" hidden>
+      <p class="note">CSV mit Spalten <b>Date</b> und <b>Close</b> (bzw. Adj Close, Datum, Schluss). Z.&nbsp;B. Yahoo-Finance-Export „Historical Data → Download“, über die Dateien-App wählen.</p>
+      <label>Symbol (Anzeige)<input id="csvSym" value="" placeholder="z. B. SPY" autocapitalize="characters"></label>
+      <input type="file" id="csvFile" accept=".csv,text/csv,text/plain">
+    </div>
+    <div data-pane="api" class="body" style="padding:0" hidden>
+      <div class="row">
+        <label>Anbieter<select id="provider"><option value="td">Twelve Data</option><option value="av">Alpha Vantage</option></select></label>
+        <label>Symbol<input id="symbol" value="SPY" autocapitalize="characters" autocorrect="off"></label>
+      </div>
+      <label>API-Schlüssel (bleibt nur auf diesem Gerät)<input id="apikey" type="password" autocomplete="off"></label>
+      <p class="note">Kostenlose Schlüssel gibt es bei twelvedata.com bzw. alphavantage.co. Alpha Vantage liefert im Gratis-Tarif evtl. nur 100 Tage.</p>
+      <button type="button" id="apiBtn">Kurse laden</button>
+    </div>
+    <div id="dataStatus" class="status">Noch keine Daten geladen.</div>
+  </div>
+</details>
+
+<details open>
+  <summary>Strategie <small id="stratSum"></small></summary>
+  <div class="body">
+    <label>Vorlage<select id="preset">
+      <option value="csp">Cash-Secured Put</option>
+      <option value="cc">Covered Call</option>
+      <option value="bps">Bull-Put-Spread</option>
+      <option value="bcs">Bear-Call-Spread</option>
+      <option value="ic">Iron Condor</option>
+      <option value="ss">Short Strangle</option>
+      <option value="lstr">Long Straddle</option>
+      <option value="lc">Long Call</option>
+      <option value="lp">Long Put</option>
+      <option value="custom">Eigene</option>
+    </select></label>
+    <div id="legs" class="body" style="padding:0"></div>
+    <button type="button" id="addLeg">+ Bein hinzufügen</button>
+    <p class="note">Strike per Delta (z. B. 0,30), in % zum Kurs (+5 = 5 % darüber) oder als Abstand in Punkten zu einem anderen Bein (−10 = 10 Punkte tiefer).</p>
+    <div id="payoff">
+      <h3 class="mini">Auszahlungsprofil</h3>
+      <svg id="poSvg" height="180" aria-label="Auszahlungsprofil"></svg>
+      <div class="legend"><span style="--c:var(--acc)">bei Verfall</span><span style="--c:var(--mute)">zur halben Laufzeit</span></div>
+      <p id="poInfo" class="note"></p>
+    </div>
+  </div>
+</details>
+
+<details>
+  <summary>Laufzeit &amp; Ausstieg <small id="exitSum"></small></summary>
+  <div class="body">
+    <div class="row">
+      <label>Laufzeit (DTE, Tage)<input id="dte" inputmode="numeric" value="45"></label>
+      <label>Einstieg an<select id="entryWeekday"><option value="-1">jedem Tag</option><option value="1">Montag</option><option value="2">Dienstag</option><option value="3">Mittwoch</option><option value="4">Donnerstag</option><option value="5">Freitag</option></select></label>
+      <label>Pause nach Ausstieg (Tage)<input id="waitDays" inputmode="numeric" value="0"></label>
+    </div>
+    <label class="chk"><input type="checkbox" id="expiryFriday" checked> Verfall auf den nächsten Freitag legen</label>
+    <div class="row">
+      <label>Gewinnziel % der Prämie<input id="pt" inputmode="decimal" value="50"></label>
+      <label>Stop-Loss % der Prämie<input id="sl" inputmode="decimal" value="200"></label>
+      <label>Schließen bei DTE ≤<input id="closeDte" inputmode="numeric" value="21"></label>
+    </div>
+    <div class="row">
+      <label>Max. gleichzeitige Positionen<input id="maxPos" inputmode="numeric" value="1"></label>
+      <label>Mind. Tage zwischen Einstiegen<input id="entryGap" inputmode="numeric" value="0"></label>
+      <label>IV-Rang min.<input id="ivrMin" inputmode="numeric" value="0"></label>
+      <label>IV-Rang max.<input id="ivrMax" inputmode="numeric" value="100"></label>
+    </div>
+    <p class="note">IV-Rang 0–100: Lage der heutigen IV zwischen Tief und Hoch der letzten 12 Monate (nur bei IV aus hist. Vola). Z. B. min. 50 = nur verkaufen, wenn Optionen relativ teuer sind.</p>
+    <p class="note">0 = Regel aus. Gewinn/Verlust wird relativ zur bei Eröffnung gezahlten bzw. erhaltenen Prämie gemessen.</p>
+  </div>
+</details>
+
+<details>
+  <summary>Volatilität &amp; Kosten <small id="volSum"></small></summary>
+  <div class="body">
+    <div class="row">
+      <label>Implizite Vola<select id="ivMode"><option value="hv">aus hist. Vola</option><option value="data">aus Daten (echte IV)</option><option value="fixed">fester Wert</option></select></label>
+      <label data-iv="hv">Hist. Vola über (Tage)<input id="hvLookback" inputmode="numeric" value="20"></label>
+      <label data-iv="hv">IV = HV ×<input id="ivMult" inputmode="decimal" value="1,1"></label>
+      <label data-iv="hv">+ Aufschlag (%-Pkt.)<input id="ivAdd" inputmode="decimal" value="2"></label>
+      <label data-iv="fixed" hidden>IV fest %<input id="ivFixed" inputmode="decimal" value="20"></label>
+      <label>Skew<input id="skew" inputmode="decimal" value="0"></label>
+    </div>
+    <p class="note">Skew &gt; 0 macht Puts unter dem Kurs teurer (typisch für Aktien), z. B. 1,5.</p>
+    <div class="row">
+      <label>Optionspreise<select id="pricing"><option value="model">Modell (Black-Scholes)</option><option value="chain">echte Kurse (Optionskette)</option></select></label>
+      <label data-pricing="chain" hidden>Ausführung<select id="fill"><option value="bidask">zu Bid/Ask</option><option value="mid">zur Mitte ± Slippage</option></select></label>
+    </div>
+    <p class="note" data-pricing="chain" hidden>Mit echten Kursen wird nur an Tagen mit Optionskette eingestiegen und (außer bei Verfall) ausgestiegen. Verfall und Strikes kommen aus der Kette; dazwischen wird mit der zuletzt gehandelten IV bewertet.</p>
+    <div class="row">
+      <label>Zins % p.a.<input id="r" inputmode="decimal" value="3"></label>
+      <label>Dividende % p.a.<input id="q" inputmode="decimal" value="0"></label>
+      <label>Gebühr je Kontrakt<input id="commission" inputmode="decimal" value="0,65"></label>
+      <label>Slippage je Aktie<input id="slippage" inputmode="decimal" value="0,02"></label>
+      <label>Strike-Raster (0 = auto)<input id="strikeStep" inputmode="decimal" value="0"></label>
+    </div>
+  </div>
+</details>
+
+<details>
+  <summary>Kapital &amp; Zeitraum <small id="capSum"></small></summary>
+  <div class="body">
+    <div class="row">
+      <label>Startkapital<input id="capital" inputmode="decimal" value="100000"></label>
+      <label>Positionsgröße<select id="sizing"><option value="fixed">feste Anzahl</option><option value="pct">% vom Kapital</option></select></label>
+      <label data-size="fixed">Einheiten je Position<input id="units" inputmode="numeric" value="1"></label>
+      <label data-size="pct" hidden>Kapitalbedarf % je Position<input id="sizePct" inputmode="decimal" value="20"></label>
+      <label>Von<input id="startDate" type="date"></label>
+      <label>Bis<input id="endDate" type="date"></label>
+    </div>
+    <label class="chk"><input type="checkbox" id="cashInterest" checked> Zins auf freies Kapital (z. B. Geldmarkt)</label>
+    <label class="chk"><input type="checkbox" id="marginCheck" checked> Nur einsteigen, wenn das Kapital reicht</label>
+    <p class="note">Eine Einheit = die Beine oben (1 Kontrakt = 100 Aktien). Kapitalbedarf = maximaler Verlust bei Verfall; Short Puts voll gedeckt, ungedeckte Calls mit 25 % Kursanstieg geschätzt.</p>
+  </div>
+</details>
+<details>
+  <summary>Austausch mit dem Chat</summary>
+  <div class="body">
+    <p class="note">Einstellungen als Text kopieren und in den Strategie-Chat einfügen, oder vom Chat vorgeschlagene Einstellungen hier einfügen.</p>
+    <div class="tools"><button type="button" id="cfgCopy">Einstellungen kopieren</button></div>
+    <label>Einstellungen einfügen<textarea id="cfgIn" rows="5" placeholder='{"format":"optbt-1", ...}'></textarea></label>
+    <div class="tools"><button type="button" id="cfgApply">Übernehmen</button></div>
+    <div id="xStatus" class="note" role="status"></div>
+  </div>
+</details>
+</section>
+</div>
+
+<div id="out">
+  <div class="empty"><b>Bereit.</b>Daten wählen, Strategie einstellen und unten auf „Backtest starten“ tippen.</div>
+</div>
+</main>
+
+<div id="runbar"><button type="button" class="pri" id="runBtn">Backtest starten</button></div>
+
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
