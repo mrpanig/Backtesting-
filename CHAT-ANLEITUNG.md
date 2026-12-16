@@ -52,6 +52,10 @@ alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp 
   "model" = Black-Scholes. IV wahlweise aus den Daten (ivMode "data", echte 30-Tage-IV),
     aus historischer Vola (ivMode "hv": HV × ivMult + ivAdd) oder fest (ivMode "fixed").
     skew > 0 verteuert Puts unter dem Kurs.
+- Sharpe wird auf die Überrendite über dem (echten) Zins gerechnet: Geld, das nur auf dem
+  Konto Zinsen bringt, hat Sharpe 0. Eine kleine Position auf viel Kapital (sizing "fixed", 1 Einheit
+  auf billigem Basiswert) hat deshalb oft Sharpe nahe 0 oder negativ, obwohl die Rendite positiv ist.
+  Für faire Vergleiche zwischen Basiswerten sizing "pct" mit passendem sizePct verwenden.
 - Quartalszahlen: Bei Einzelaktien springt der Kurs an diesen Tagen oft stark. Mit earnAvoid true
   wird nicht eingestiegen, wenn bis zum geplanten Ausstieg Zahlen anstehen (offene Positionen
   werden notfalls am Vortag geschlossen). Bei Einzelaktien immer mit und ohne earnAvoid prüfen.

@@ -255,6 +255,7 @@ function auftrag(o) {
       out(`  Jahre: ` + x.years.map(y => `${y.year} ${p1(y.ret)}`).join(', '));
       if (isFinite(exb) && exb <= 0 && x.total > 0) warn.push(`${x.sym}: Ohne das beste Jahr bleibt kein Gewinn (${p1(exb)}) – Ergebnis hängt an einem Jahr.`);
       if (x.trades && x.modelExits / x.trades > 0.2) warn.push(`${x.sym}: ${x.modelExits} von ${x.trades} Ausstiegen nur per Modell bewertet.`);
+      if (x.maxMarginPct < 0.2) warn.push(`${x.sym}: Höchstens ${p1(x.maxMarginPct)} des Kapitals im Einsatz – die Rendite stammt großteils aus Zinsen auf das Bargeld. Für einen fairen Vergleich sizing "pct" verwenden.`);
       if (x.earnRisk) warn.push(`${x.sym}: Einzelaktie – Positionen laufen auch über Quartalszahlen (Kurssprünge). Zum Vergleich mit "earnAvoid": true rechnen.`);
       if (x.skippedMargin > x.trades) warn.push(`${x.sym}: ${x.skippedMargin} Einstiege wegen Kapital übersprungen.`);
       if (x.pf < 1 && x.total > 0) warn.push(`${x.sym}: Profit-Faktor ${f2(x.pf)} < 1 – die Optionstrades verlieren, der Gewinn stammt nur aus Zinsen auf das Bargeld (cashInterest).`);

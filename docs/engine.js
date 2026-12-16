@@ -643,12 +643,15 @@
       eqDates.push(t);
     }
 
-    const stats = computeStats(cfg.capital, eqDates, equity, bench, trades, totalFees);
+    // risikoloser Tagesertrag für die Sharpe-Kennzahl (echter bzw. fester Zins)
+    const rf = eqDates.map((t, k) => k ? Math.exp(rr[i0 + k - 1] * (t - eqDates[k - 1]) / DAY_MS / YEAR_DAYS) - 1 : 0);
+    const stats = computeStats(cfg.capital, eqDates, equity, bench, trades, totalFees, rf);
     Object.assign(stats, { skippedMargin, skippedIvr, skippedEarn, divIncome, benchDivs: !!div, ratesReal: !!(cfg.rData && data.rate), maxMarginPct, avgOpen: posDays / equity.length, chain, quotedExits, surfaceExits });
     return { cfg, dates: eqDates, equity, bench, trades, ivr, stats };
   }
 
-  function seriesStats(capital, dates, eq) {
+  // rf[i] = risikoloser Ertrag von Tag i-1 bis i (dezimal); Sharpe = Überrendite über diesem Zins
+  function seriesStats(capital, dates, eq, rf) {
     const final = eq[eq.length - 1];
     const days = (dates[dates.length - 1] - dates[0]) / DAY_MS;
     const totalReturn = final / capital - 1;
@@ -656,7 +659,7 @@
     let peak = -Infinity, maxDD = 0;
     for (const v of eq) { if (v > peak) peak = v; if (peak > 0) maxDD = Math.max(maxDD, (peak - v) / peak); }
     const rets = [];
-    for (let i = 1; i < eq.length; i++) if (eq[i - 1] > 0) rets.push(eq[i] / eq[i - 1] - 1);
+    for (let i = 1; i < eq.length; i++) if (eq[i - 1] > 0) rets.push(eq[i] / eq[i - 1] - 1 - (rf ? rf[i] : 0));
     const m = rets.reduce((a, b) => a + b, 0) / (rets.length || 1);
     const sd = Math.sqrt(rets.reduce((a, b) => a + (b - m) * (b - m), 0) / Math.max(1, rets.length - 1));
     const sharpe = sd > 0 ? m / sd * Math.sqrt(252) : NaN;
@@ -672,9 +675,9 @@
     return { final, totalReturn, cagr, maxDD, sharpe, calmar, years };
   }
 
-  function computeStats(capital, dates, eq, bench, trades, fees) {
-    const s = seriesStats(capital, dates, eq);
-    const b = seriesStats(capital, dates, bench);
+  function computeStats(capital, dates, eq, bench, trades, fees, rf) {
+    const s = seriesStats(capital, dates, eq, rf);
+    const b = seriesStats(capital, dates, bench, rf);
     const wins = trades.filter(t => t.pnl > 0), losses = trades.filter(t => t.pnl <= 0);
     const gw = wins.reduce((a, t) => a + t.pnl, 0), gl = -losses.reduce((a, t) => a + t.pnl, 0);
     let streak = 0, maxStreak = 0;

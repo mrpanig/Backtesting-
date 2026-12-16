@@ -55,7 +55,7 @@ Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `
   3. Wert in `readCfg()` übernehmen
   4. Standardwert in `DEFAULTS` in `engine.js`
   5. Logik in `backtest()`
-- **Neue Kennzahl:** in `computeStats()` berechnen und in `render()` als `kpi(...)` anzeigen.
+- **Neue Kennzahl:** in `computeStats()` berechnen und in `render()` als `kpi(...)` anzeigen. Sharpe wird in `seriesStats()` auf die Überrendite über dem Tageszins (`rf` aus `rr`) gerechnet.
 
 ## Prüfen vor dem Abschluss
 1. `node --test tests/*.test.js`. Bei Änderungen an der Engine einen Test ergänzen.
