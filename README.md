@@ -49,6 +49,9 @@ Daten nur bis zu einem Stichtag splitbereinigt laden (z. B. XLE ohne den Split v
 
 ## Änderungsprotokoll
 
+### 2026-12-16 – Testaufträge streng geprüft
+- `tools/bt.js` bricht bei unbekannten Feldern mit „Fehler:“ ab, statt sie zu ignorieren: in `basis`, auf oberster Ebene des Auftrags, in Varianten-Schlüsseln (auch Bein-Felder wie `bein1.vaule`), in `zeitraeume` und bei unbekannter `sortierung`; ebenso bei Einzelläufen (`optbt-1`). Anlass: Raster 2 lief ohne `widthTol`/`maxLossPerTrade`, weil die Felder still verworfen wurden.
+
 ### 2026-12-16 – Spreads realistisch begrenzt
 - **Grenzen je Position:** Der Optionsteil wird nie besser oder schlechter bewertet als sein bestes bzw. schlechtestes Verfallsergebnis (`optBounds`). Ein Put-Spread kostet beim Schließen höchstens die Breite, auch wenn Bid/Ask oder die IV-Fläche mehr ergäben. Vorher waren Verluste größer als die Breite möglich (KO 7, XLF 8, XLE 6 Trades im Test 2019–2022).
 - **Keine unmöglichen Einstiege:** Kreditspreads, die zu Bid/Ask nur mit Lastschrift gingen, und Kurse außerhalb der Grenzen werden übersprungen („Kurs ungültig“).
