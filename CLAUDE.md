@@ -31,6 +31,7 @@ Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `
 | `docs/data/` | Echte Daten von DoltHub: `SYM.csv` (date, close, iv, hv, div = Dividende je Aktie am Ex-Tag, earn = 1 am ersten Handelstag nach Quartalszahlen), `SYM.chain.json` (Optionsketten), `rates.csv` (date, r = US-T-Bill 3 Monate in %), `index.json`. Splits sind bereinigt. |
 | `tools/dolthub_fetch.py` | Lädt/aktualisiert diese Daten (`python3 tools/dolthub_fetch.py SPY DIA AAPL`); braucht Netzzugang zu www.dolthub.com. `--splits-bis DATUM --suffix=-U` bereinigt Splits nur bis DATUM und speichert als `SYM-U` (z. B. `XLE-U` bis 2024). |
 | `tools/diag.js`, `tools/diag2.js`, `tools/regression.js` | Diagnose und Regressionstest des Bull-Put-Spreads (KO, XLF; nur Daten vor 2025-01-01). |
+| `tools/check_data.js` | Datenprüfung der Kettenstruktur (DoltHub, Alpha Vantage über `AV_KEY`, ThetaData über Theta Terminal); Rohdaten nur in `tools/.rohdaten/` (gitignoriert, nicht committen). |
 | `tests/engine.test.js` | Tests der Engine (`node --test tests/*.test.js`). |
 | `tools/bt.js` | Kommandozeilen-Tester für Testaufträge (`optbt-auftrag-1` → OPTBT-REPORT) und Einzelläufe (`optbt-1` → OPTBT-ERGEBNIS wie in der App). Unbekannte Felder führen zum Abbruch. |
 | `tests/bt.test.js` | Tests von `tools/bt.js` mit den echten Daten. |

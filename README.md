@@ -43,6 +43,7 @@ node --test tests/*.test.js
 node tools/diag.js KO XLF        # Bull-Put-Spread: erste 20 Trades mit Bid/Ask, Strike-Abstände
 node tools/diag2.js KO XLF       # erreichte Breiten, Ausstiegsarten, Ausreißer
 node tools/regression.js         # Regressionstest Bull-Put-Spread (KO, XLF, Daten bis 2024)
+node tools/check_data.js         # Datenprüfung: Struktur der Optionsketten (DoltHub, Alpha Vantage, ThetaData)
 ```
 Daten nur bis zu einem Stichtag splitbereinigt laden (z. B. XLE ohne den Split vom Dezember 2025):
 `python3 tools/dolthub_fetch.py XLE --to 2024-12-31 --splits-bis 2024-12-31 --suffix=-U` → `XLE-U`.
