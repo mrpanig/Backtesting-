@@ -49,6 +49,8 @@ function loadData(sym) {
   d.symbol = sym;
   const ch = path.join(DATA_DIR, sym + '.chain.json');
   d.chain = fs.existsSync(ch) ? JSON.parse(fs.readFileSync(ch, 'utf8')) : null;
+  const rates = path.join(DATA_DIR, 'rates.csv');
+  if (fs.existsSync(rates)) E.attachRates(d, fs.readFileSync(rates, 'utf8'));
   dataCache.set(sym, d);
   return d;
 }
@@ -118,7 +120,7 @@ function run(sym, cfg) {
     cagr: s.cagr, maxDD: s.maxDD, sharpe: s.sharpe, calmar: s.calmar, trades: s.trades, winRate: s.winRate,
     pf: s.profitFactor, worst: s.worstTrade, total: s.totalReturn, years: s.years,
     modelExits: cfg.pricing === 'chain' ? s.trades - s.quotedExits - s.surfaceExits : 0,
-    skippedMargin: s.skippedMargin, maxMarginPct: s.maxMarginPct,
+    skippedMargin: s.skippedMargin, maxMarginPct: s.maxMarginPct, earnRisk: !!d.earn && !cfg.earnAvoid,
     bench: s.bench, from: E.fmtDate(r.dates[0]), to: E.fmtDate(r.dates[r.dates.length - 1])
   };
 }
@@ -147,7 +149,8 @@ function resultText(res, cfg) {
     `Max. Drawdown: ${p1(s.maxDD)} (Halten: ${p1(b.maxDD)}) | Sharpe ${f2(s.sharpe)} (Halten ${f2(b.sharpe)}) | Calmar ${f2(s.calmar)}`,
     `Trades: ${s.trades} | Trefferquote ${p1(s.winRate)} | Ø Gewinn ${f2(s.avgWin)} | Ø Verlust ${f2(s.avgLoss)} | Profit-Faktor ${f2(s.profitFactor)}`,
     `Bester/schlechtester Trade: ${f2(s.bestTrade)} / ${f2(s.worstTrade)} | längste Verlustserie ${s.lossStreak} | Ø Haltedauer ${f2(s.avgDays)} Tage`,
-    `Max. Kapitalbedarf: ${p1(s.maxMarginPct)} des Kapitals | Ø offene Positionen ${f2(s.avgOpen)} | übersprungen: ${s.skippedMargin} (Kapital), ${s.skippedIvr} (IV-Rang) | Gebühren ${f2(s.fees)}`,
+    `Max. Kapitalbedarf: ${p1(s.maxMarginPct)} des Kapitals | Ø offene Positionen ${f2(s.avgOpen)} | übersprungen: ${s.skippedMargin} (Kapital), ${s.skippedIvr} (IV-Rang), ${s.skippedEarn} (Quartalszahlen) | Gebühren ${f2(s.fees)}`,
+    `Zinsen: ${s.ratesReal ? 'echte US-Zinsen (T-Bill 3 Monate)' : 'fest ' + c.r + ' %'} | Dividenden: ${s.benchDivs ? 'echt (Halten inkl. wieder angelegter Dividenden; Dividenden auf Aktien-Beine ' + f2(s.divIncome) + ')' : 'nicht berücksichtigt (Halten ohne Dividenden)'}`,
     'Ausstiegsgründe: ' + Object.entries(s.reasons).map(([k, v]) => `${k} ${v}`).join(', '),
     'Jahresrenditen (Strategie / Halten): ' + s.years.map(y => `${y.year}: ${p1(y.ret)} / ${p1(yb.get(y.year))}`).join('; '),
     c.pricing === 'chain'
@@ -213,7 +216,8 @@ function auftrag(o) {
   if (o.ziel) out('Ziel: ' + o.ziel);
   const d0 = loadData(symbols[0]);
   out(`Daten: ${symbols.join(', ')} (DoltHub), ${rows[0].res[0].from} bis ${rows[0].res[0].to}` + (basis.startDate || basis.endDate ? ' (begrenzt durch startDate/endDate)' : ''));
-  out(`Strategie-Basis: ${(E.PRESETS[basis.preset] || { name: 'Eigene' }).name} (${E.describeLegs(basis.legs)}), Preise: ${basis.pricing === 'chain' ? 'echte Ketten, Ausführung ' + basis.fill : 'Modell, IV ' + basis.ivMode}`);
+  out(`Strategie-Basis: ${(E.PRESETS[basis.preset] || { name: 'Eigene' }).name} (${E.describeLegs(basis.legs)}), Preise: ${basis.pricing === 'chain' ? 'echte Ketten, Ausführung ' + basis.fill : 'Modell, IV ' + basis.ivMode}` +
+    `; Zinsen ${basis.rData ? 'echt' : 'fest ' + basis.r + ' %'}; Kaufen & Halten ${basis.divs ? 'mit' : 'ohne'} Dividenden${basis.earnAvoid ? '; keine Position über Quartalszahlen' : ''}`);
   out(`Getestet: ${combos.length} Varianten × ${symbols.length} Symbol(e) = ${runsMain} Läufe. Sortiert nach ${METRICS[metric]} (Mittel über die Symbole). Varianten mit < ${minTrades} Trades auf einem Symbol werden nicht gerankt.`);
   if (unk.length) out('Unbekannte Felder in "basis" (ignoriert): ' + unk.join(', '));
   if (d0 && !d0.chain && basis.pricing === 'chain') out('Achtung: keine Optionsketten vorhanden.');
@@ -251,6 +255,7 @@ function auftrag(o) {
       out(`  Jahre: ` + x.years.map(y => `${y.year} ${p1(y.ret)}`).join(', '));
       if (isFinite(exb) && exb <= 0 && x.total > 0) warn.push(`${x.sym}: Ohne das beste Jahr bleibt kein Gewinn (${p1(exb)}) – Ergebnis hängt an einem Jahr.`);
       if (x.trades && x.modelExits / x.trades > 0.2) warn.push(`${x.sym}: ${x.modelExits} von ${x.trades} Ausstiegen nur per Modell bewertet.`);
+      if (x.earnRisk) warn.push(`${x.sym}: Einzelaktie – Positionen laufen auch über Quartalszahlen (Kurssprünge). Zum Vergleich mit "earnAvoid": true rechnen.`);
       if (x.skippedMargin > x.trades) warn.push(`${x.sym}: ${x.skippedMargin} Einstiege wegen Kapital übersprungen.`);
       if (x.pf < 1 && x.total > 0) warn.push(`${x.sym}: Profit-Faktor ${f2(x.pf)} < 1 – die Optionstrades verlieren, der Gewinn stammt nur aus Zinsen auf das Bargeld (cashInterest).`);
       if (x.maxDD > x.bench.maxDD) warn.push(`${x.sym}: Drawdown größer als bei Kaufen & Halten.`);

@@ -23,6 +23,7 @@ test('Einzellauf entspricht direktem Engine-Aufruf', { skip: !haveData }, () => 
   const a = BT.run('SPY', cfg);
   const d = E.parseCSV(fs.readFileSync(path.join(__dirname, '..', 'docs', 'data', 'SPY.csv'), 'utf8'));
   d.chain = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docs', 'data', 'SPY.chain.json'), 'utf8'));
+  E.attachRates(d, fs.readFileSync(path.join(__dirname, '..', 'docs', 'data', 'rates.csv'), 'utf8'));
   const b = E.backtest(d, cfg);
   assert.strictEqual(a.trades, b.stats.trades);
   assert.strictEqual(a.cagr, b.stats.cagr);

@@ -5,7 +5,7 @@
 Web-App (PWA) zum Backtesten von Optionsstrategien. Sie läuft in Safari auf dem iPhone, lässt sich zum Home-Bildschirm hinzufügen und funktioniert danach auch offline. Es braucht weder Xcode noch den App Store.
 
 **Funktionen**
-- Echte Daten von DoltHub (SPY, DIA, AAPL ab 2019): Tageskurse, implizite Volatilität und Optionsketten mit Bid/Ask, wahlweise Backtest zu echten Optionskursen. Aktiensplits sind bereinigt. Aktualisieren/erweitern: `python3 tools/dolthub_fetch.py SPY DIA AAPL`
+- Echte Daten von DoltHub ab 2019 für SPY, DIA, XLK, XLF, XLE, AAPL, NVDA und KO: Tageskurse, implizite Volatilität, Optionsketten mit Bid/Ask, Dividenden, Termine der Quartalszahlen und echte US-Zinsen. Wahlweise Backtest zu echten Optionskursen; Kaufen & Halten inkl. Dividenden; Filter „keine Position über Quartalszahlen“. Aktiensplits sind bereinigt. Aktualisieren/erweitern: `python3 tools/dolthub_fetch.py SPY DIA AAPL`
 - Kursdaten außerdem: Demo-Simulation, CSV-Import (z. B. Yahoo-Finance-Export, auch deutsches Format mit `;`) oder online über Twelve Data / Alpha Vantage (eigener API-Schlüssel)
 - Vorlagen: Cash-Secured Put, Covered Call, Bull-Put-/Bear-Call-Spread, Iron Condor, Short Strangle, Long Straddle, Long Call/Put sowie eigene Strategien mit beliebig vielen Beinen
 - Strike-Wahl per Delta, % zum Kurs oder Abstand zu einem anderen Bein
