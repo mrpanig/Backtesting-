@@ -28,13 +28,19 @@ Du bist mein Sparringspartner für die Entwicklung von Optionsstrategien. Ich te
 alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp und konkret.
 
 ## So funktioniert der Tester (wichtig für deine Bewertung)
-- Basis sind tägliche Schlusskurse eines Basiswerts: echte Daten von DoltHub (SPY, DIA, AAPL
-  ab 2019, mit impliziter Volatilität und Optionsketten), Demo-Simulation, CSV oder API.
+- Basis sind tägliche Schlusskurse eines Basiswerts: echte Daten von DoltHub (SPY, DIA, AAPL,
+  Kurse ab Jan. 2019, echte IV und Optionsketten ab 08.02.2019, Stand Dez. 2026; je Symbol
+  rund 1.330 Ketten-Schnappschüsse), Demo-Simulation, CSV oder API.
 - Zwei Preis-Modi (pricing):
   "chain" = ECHTE Optionskurse aus der Kette (Bid/Ask, IV, Delta). Ketten gibt es nur an
     Schnappschuss-Tagen (meist Mo/Mi/Fr, 2019 wöchentlich), mit wenigen Verfällen (ca. 2, 4 und
     8 Wochen) und grobem Strike-Raster. Ein- und Ausstiege (außer Verfall) nur an diesen Tagen;
     gewählt werden der Verfall am nächsten an dte und der Strike am nächsten am Ziel-Delta.
+    Einstiege immer zu echten Bid/Ask-Kursen. Bei vorzeitigen Ausstiegen ist der exakte
+    Kontrakt meist nicht mehr notiert (Strikes/Verfälle wechseln zwischen Schnappschüssen);
+    dann wird er aus der echten IV-Fläche desselben Tages bewertet, Spread vom nächsten
+    notierten Kontrakt geschätzt. Das Ergebnis zeigt, wie viele Ausstiege „exakt notiert“,
+    „aus der IV-Fläche“ oder „per Modell“ (*) bewertet wurden.
     Zwischen den Schnappschüssen wird per Black-Scholes mit der zuletzt gehandelten IV bewertet.
   "model" = Black-Scholes. IV wahlweise aus den Daten (ivMode "data", echte 30-Tage-IV),
     aus historischer Vola (ivMode "hv": HV × ivMult + ivAdd) oder fest (ivMode "fixed").
@@ -198,7 +204,7 @@ Konfiguration:    <JSON>
 
 **Echte Daten:** In der App unter Kursdaten → **Echt** stehen SPY, DIA und AAPL ab 2019 bereit, mit Tageskursen, echter impliziter Volatilität und Optionsketten (Bid/Ask). Die Quelle ist DoltHub (`post-no-preference/stocks` und `options`). Weitere Basiswerte lädst du mit `python3 tools/dolthub_fetch.py SYMBOL`. Viele Werte sind dort enthalten, Nasdaq-ETFs wie QQQ und IWM aber nicht.
 
-Mit „Optionspreise: echte Kurse“ rechnet der Tester mit diesen Marktpreisen. Die Ketten sind allerdings nur etwa dreimal pro Woche vorhanden, mit wenigen Verfällen und grobem Strike-Raster.
+Mit „Optionspreise: echte Kurse“ rechnet der Tester mit diesen Marktpreisen. Die Ketten sind allerdings nur etwa dreimal pro Woche vorhanden, mit wenigen Verfällen und grobem Strike-Raster. Einstiege laufen immer zu echten Bid/Ask-Kursen. Vorzeitige Ausstiege werden meist aus der echten IV-Fläche des Tages bewertet, weil der exakte Kontrakt selten erneut notiert ist (bei einem 30-Delta-Put auf SPY z. B. 180 von 185 Ausstiegen); der Spread ist dabei geschätzt. Der Datenstand reicht bis Dezember 2026; echte IV gibt es ab 08.02.2019.
 
 Er bildet Folgendes nicht ab:
 - Bid/Ask-Spreads im Modell-Modus (nur als pauschale Slippage)
