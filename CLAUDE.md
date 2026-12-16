@@ -9,7 +9,7 @@ Beginnt eine Nachricht mit „Testauftrag“ oder enthält sie JSON mit `"format
 5. Fehlen Daten zu einem Symbol, nur nach Rückfrage mit `python3 tools/dolthub_fetch.py SYM` laden (braucht Zugang zu www.dolthub.com).
 Das Format steht in `CHAT-ANLEITUNG.md` (Abschnitt „Testaufträge für Claude Code“).
 
-Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `docs/` und einen älteren Python-RSL-Backtest (`main.py`, nicht Teil der App).
+Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `docs/`.
 
 ## Grundregeln
 - UI-Texte, Kommentare und Commit-Messages auf **Deutsch**.

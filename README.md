@@ -41,6 +41,3 @@ In Claude Code reicht es, „Testauftrag:“ und den JSON-Block einzufügen (sie
 ```
 node --test tests/*.test.js
 ```
-
-## RSL-Strategie (`main.py`)
-Älterer Python-Backtest einer RSL-Momentum-Strategie auf dem Nasdaq-100 (Alpha-Vantage-Daten).
