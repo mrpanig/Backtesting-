@@ -9,6 +9,9 @@ Aufruf:  python3 tools/dolthub_fetch.py SPY DIA AAPL [--from 2019-01-01] [--to 2
 Die DoltHub-API ist nur bei Abfragen für einzelne Tage schnell (Zeiträume laufen
 in Timeouts, max. 1000 Zeilen je Abfrage). Deshalb wird Tag für Tag parallel geladen.
 Bereits geladene Tage werden in tools/.cache/ zwischengespeichert, ein Abbruch ist also harmlos.
+
+Aktiensplits (Tabelle stocks.split) werden rückwirkend bereinigt: Kurse, Strikes und
+Optionspreise vor dem Split werden durch den Split-Faktor geteilt (IV und Delta bleiben).
 """
 import argparse, datetime as dt, json, os, sys, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -65,8 +68,17 @@ def day_job(day, syms):
     return day, prices, vols, chains
 
 
-def f2(x):
-    return None if x is None else round(float(x), 2)
+def f2(x, f=1.0):
+    return None if x is None else round(float(x) / f, 2 if f == 1 else 4)
+
+
+def split_factor(splits, day):
+    """Faktor, durch den ein Wert vom Tag `day` geteilt wird (alle Splits nach diesem Tag)."""
+    f = 1.0
+    for ex, to_f, for_f in splits:
+        if day < ex:
+            f *= to_f / for_f
+    return f
 
 
 def main():
@@ -98,6 +110,11 @@ def main():
 
     for s in syms:
         rows, snaps = [], []
+        splits = [(r['ex_date'], float(r['to_factor']), float(r['for_factor']))
+                  for r in cached(f'split/{s}', lambda: query('stocks', f"SELECT ex_date, to_factor, for_factor FROM split WHERE act_symbol='{s}'"))
+                  if a.start <= r['ex_date'] <= a.end and float(r['for_factor']) > 0]
+        for ex, to_f, for_f in splits:
+            print(f'{s}: Split {to_f:g}:{for_f:g} am {ex} – Werte davor werden bereinigt')
         # Volatilität gehört zum letzten Handelstag am oder vor dem Datum (Samstags-/Feiertagswerte = Schluss des Vortags)
         prices = [(day, next((float(r['close']) for r in res[day][0] if r['act_symbol'] == s), None)) for day in days]
         trading = [(d, px) for d, px in prices if px is not None]
@@ -113,20 +130,25 @@ def main():
             vo = vol_at.get(day)
             iv = float(vo['iv_current']) if vo and vo['iv_current'] else None
             hv = float(vo['hv_current']) if vo and vo['hv_current'] else None
-            rows.append(f"{day},{px:.2f},{'' if iv is None else f'{iv:.4f}'},{'' if hv is None else f'{hv:.4f}'}")
+            sf = split_factor(splits, day)
+            pxs = f'{px:.2f}' if sf == 1 else f'{px / sf:.4f}'
+            rows.append(f"{day},{pxs},{'' if iv is None else f'{iv:.4f}'},{'' if hv is None else f'{hv:.4f}'}")
         for day in days:
             p, v, c = res[day]
             px = next((float(r['close']) for r in p if r['act_symbol'] == s), None)
             ch = c.get(s) or []
             if ch:
+                sf = split_factor(splits, day)
+                if px is not None and sf != 1:
+                    px = round(px / sf, 4)
                 # je Verfall: [Strike, Call-Bid, Call-Ask, Call-IV, Call-Delta, Put-Bid, Put-Ask, Put-IV, Put-Delta]
                 byexp = {}
                 for r in ch:
-                    k = float(r['strike'])
+                    k = round(float(r['strike']) / sf, 4)
                     e = byexp.setdefault(r['expiration'], {})
                     row = e.setdefault(k, [k, None, None, None, None, None, None, None, None])
                     o = 1 if r['call_put'] == 'Call' else 5
-                    row[o:o + 4] = [f2(r['bid']), f2(r['ask']),
+                    row[o:o + 4] = [f2(r['bid'], sf), f2(r['ask'], sf),
                                     None if r['vol'] is None else round(float(r['vol']), 4),
                                     None if r['delta'] is None else round(float(r['delta']), 4)]
                 snaps.append({'d': day, 'S': px, 'e': [[x, sorted(byexp[x].values())] for x in sorted(byexp)]})

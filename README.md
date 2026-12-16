@@ -5,7 +5,7 @@
 Web-App (PWA) zum Backtesten von Optionsstrategien. Sie läuft in Safari auf dem iPhone, lässt sich zum Home-Bildschirm hinzufügen und funktioniert danach auch offline. Es braucht weder Xcode noch den App Store.
 
 **Funktionen**
-- Echte Daten von DoltHub (SPY, DIA, AAPL ab 2019): Tageskurse, implizite Volatilität und Optionsketten mit Bid/Ask, wahlweise Backtest zu echten Optionskursen. Aktualisieren/erweitern: `python3 tools/dolthub_fetch.py SPY DIA AAPL`
+- Echte Daten von DoltHub (SPY, DIA, AAPL ab 2019): Tageskurse, implizite Volatilität und Optionsketten mit Bid/Ask, wahlweise Backtest zu echten Optionskursen. Aktiensplits sind bereinigt. Aktualisieren/erweitern: `python3 tools/dolthub_fetch.py SPY DIA AAPL`
 - Kursdaten außerdem: Demo-Simulation, CSV-Import (z. B. Yahoo-Finance-Export, auch deutsches Format mit `;`) oder online über Twelve Data / Alpha Vantage (eigener API-Schlüssel)
 - Vorlagen: Cash-Secured Put, Covered Call, Bull-Put-/Bear-Call-Spread, Iron Condor, Short Strangle, Long Straddle, Long Call/Put sowie eigene Strategien mit beliebig vielen Beinen
 - Strike-Wahl per Delta, % zum Kurs oder Abstand zu einem anderen Bein
@@ -28,6 +28,14 @@ Web-App (PWA) zum Backtesten von Optionsstrategien. Sie läuft in Safari auf dem
 Lokal testen: `cd docs && python3 -m http.server`, dann `http://localhost:8000` öffnen.
 
 Strategien mit einem Chat entwickeln: siehe [CHAT-ANLEITUNG.md](CHAT-ANLEITUNG.md).
+
+### Viele Varianten auf einmal (Kommandozeile)
+`tools/bt.js` rechnet Testaufträge aus dem Strategie-Chat mit den echten Daten durch: ein Raster von Varianten über mehrere Symbole, dazu Teilzeiträume, Bid/Ask gegen Mitte, Nachbarn im Raster und Warnungen.
+```
+node tools/bt.js auftrag.json              # Testauftrag  → OPTBT-REPORT
+node tools/bt.js --sym DIA einstellung.json # Einzellauf   → OPTBT-ERGEBNIS (wie in der App)
+```
+In Claude Code reicht es, „Testauftrag:“ und den JSON-Block einzufügen (siehe `CLAUDE.md`).
 
 ### Tests
 ```

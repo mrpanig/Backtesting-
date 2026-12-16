@@ -18,20 +18,7 @@ const signed = (v, f) => (v > 0 ? '+' : '') + f(v);
 const cls = (v) => v > 0 ? 'pos' : v < 0 ? 'neg' : '';
 
 // ---------- Strategie-Vorlagen ----------
-const P = (side, mode, value, ref) => ({ kind: 'P', side, qty: 1, mode, value, ref: ref || 1 });
-const C = (side, mode, value, ref) => ({ kind: 'C', side, qty: 1, mode, value, ref: ref || 1 });
-const credit = { pt: 50, sl: 200, closeDte: 21 };
-const PRESETS = {
-  csp: { name: 'Cash-Secured Put', legs: [P(-1, 'delta', 0.3)], exit: credit },
-  cc: { name: 'Covered Call', legs: [{ kind: 'S', side: 1, qty: 1 }, C(-1, 'delta', 0.3)], exit: { pt: 0, sl: 0, closeDte: 0 } },
-  bps: { name: 'Bull-Put-Spread', legs: [P(-1, 'delta', 0.3), P(1, 'width', -10, 1)], exit: credit },
-  bcs: { name: 'Bear-Call-Spread', legs: [C(-1, 'delta', 0.3), C(1, 'width', 10, 1)], exit: credit },
-  ic: { name: 'Iron Condor', legs: [P(-1, 'delta', 0.16), P(1, 'width', -10, 1), C(-1, 'delta', 0.16), C(1, 'width', 10, 3)], exit: credit },
-  ss: { name: 'Short Strangle', legs: [P(-1, 'delta', 0.16), C(-1, 'delta', 0.16)], exit: credit },
-  lstr: { name: 'Long Straddle', legs: [C(1, 'pct', 0), P(1, 'width', 0, 1)], exit: { pt: 50, sl: 40, closeDte: 14 } },
-  lc: { name: 'Long Call', legs: [C(1, 'delta', 0.5)], exit: { pt: 100, sl: 50, closeDte: 14 } },
-  lp: { name: 'Long Put', legs: [P(1, 'delta', 0.5)], exit: { pt: 100, sl: 50, closeDte: 14 } }
-};
+const PRESETS = E.PRESETS;
 
 const FIELDS = ['demoYears', 'demoStart', 'demoDrift', 'demoVol', 'demoSeed', 'csvSym', 'provider', 'symbol', 'apikey',
   'preset', 'dte', 'entryWeekday', 'waitDays', 'expiryFriday', 'pt', 'sl', 'closeDte',
@@ -70,9 +57,7 @@ function renderLegs() {
   $('stratSum').textContent = describeLegs();
   updatePreview();
 }
-function describeLegs() {
-  return legs.map(L => (L.side > 0 ? '+' : '−') + (L.qty > 1 ? L.qty : '') + (L.kind === 'S' ? 'Aktie' : L.kind)).join(' ');
-}
+function describeLegs() { return E.describeLegs(legs); }
 $('legs').addEventListener('change', (e) => {
   const el = e.target, box = el.closest('.leg'); if (!box || !el.dataset.k) return;
   const L = legs[+box.dataset.i], k = el.dataset.k;

@@ -1,0 +1,323 @@
+#!/usr/bin/env node
+// Kommandozeilen-Tester: rechnet Testaufträge aus dem Strategie-Chat mit den echten Daten in docs/data.
+//
+//   node tools/bt.js auftrag.json            Testauftrag (format "optbt-auftrag-1") → OPTBT-REPORT
+//   node tools/bt.js -                       dasselbe, Auftrag von der Standardeingabe
+//   node tools/bt.js --sym SPY einst.json    Einzellauf mit App-Einstellungen ("optbt-1") → OPTBT-ERGEBNIS
+//   Statt einer Datei geht auch der JSON-Text direkt als Argument. --out datei.md schreibt den Bericht zusätzlich in eine Datei.
+//
+// Das Format ist in CHAT-ANLEITUNG.md beschrieben. Keine Abhängigkeiten außer Node.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const E = require('../docs/engine.js');
+
+const DATA_DIR = path.join(__dirname, '..', 'docs', 'data');
+const MAX_RUNS = 3000;
+// Grundeinstellungen wie in der App direkt nach dem Laden echter Daten
+const APP_BASIS = { ...E.DEFAULTS, ...E.PRESETS.csp.exit, legs: E.PRESETS.csp.legs, preset: 'csp', ivMode: 'data', pricing: 'chain', fill: 'bidask', sizePct: 20 };
+const BOOL = new Set(Object.keys(E.DEFAULTS).filter(k => typeof E.DEFAULTS[k] === 'boolean'));
+const NUMS = new Set(Object.keys(E.DEFAULTS).filter(k => typeof E.DEFAULTS[k] === 'number'));
+
+// ---------- Hilfen ----------
+function fail(msg) { console.error('Fehler: ' + msg); process.exit(1); }
+function toNum(v, key) {
+  const n = typeof v === 'number' ? v : parseFloat(String(v).trim().replace(',', '.'));
+  if (!isFinite(n)) fail(`"${key}" ist keine Zahl: ${JSON.stringify(v)}`);
+  return n;
+}
+function parseJSONText(raw) {
+  const m = raw.match(/\{[\s\S]*\}/);
+  if (!m) fail('Kein JSON-Block gefunden.');
+  try { return JSON.parse(m[0]); } catch (e) { fail('JSON ungültig: ' + e.message); }
+}
+const p1 = (v) => isFinite(v) ? (v * 100).toFixed(1) + ' %' : '–';
+const f2 = (v) => isFinite(v) ? v.toFixed(2) : (v === Infinity ? '∞' : '–');
+
+// ---------- Daten ----------
+const dataCache = new Map();
+function loadData(sym) {
+  sym = String(sym).toUpperCase();
+  if (dataCache.has(sym)) return dataCache.get(sym);
+  if (!/^[A-Z0-9.^-]+$/.test(sym)) fail('Ungültiges Symbol: ' + sym);
+  const csv = path.join(DATA_DIR, sym + '.csv');
+  if (!fs.existsSync(csv)) {
+    const avail = fs.readdirSync(DATA_DIR).filter(f => f.endsWith('.csv')).map(f => f.slice(0, -4));
+    fail(`Keine Daten für ${sym}. Vorhanden: ${avail.join(', ')}. Weitere mit: python3 tools/dolthub_fetch.py ${sym}`);
+  }
+  const d = E.parseCSV(fs.readFileSync(csv, 'utf8'));
+  d.symbol = sym;
+  const ch = path.join(DATA_DIR, sym + '.chain.json');
+  d.chain = fs.existsSync(ch) ? JSON.parse(fs.readFileSync(ch, 'utf8')) : null;
+  dataCache.set(sym, d);
+  return d;
+}
+
+// ---------- Einstellungen ----------
+function normLegs(legs) {
+  if (!Array.isArray(legs) || !legs.length) fail('"legs" muss eine Liste mit mindestens einem Bein sein.');
+  return legs.map((L, i) => {
+    if (!['C', 'P', 'S'].includes(L.kind)) fail(`Bein ${i + 1}: kind muss C, P oder S sein.`);
+    const side = +L.side;
+    if (![1, -1].includes(side)) fail(`Bein ${i + 1}: side muss 1 (Long) oder -1 (Short) sein.`);
+    if (L.kind === 'S') return { kind: 'S', side, qty: Math.max(1, Math.round(+L.qty || 1)) };
+    if (!['delta', 'pct', 'width'].includes(L.mode)) fail(`Bein ${i + 1}: mode muss delta, pct oder width sein.`);
+    const out = { qty: 1, ref: 1, value: 0, ...L, side };
+    out.qty = Math.max(1, Math.round(toNum(out.qty, 'qty')));
+    out.value = toNum(out.value, `Bein ${i + 1} value`);
+    out.ref = Math.round(toNum(out.ref, 'ref'));
+    return out;
+  });
+}
+// Wendet Einstellungen (wie in der App beim Einfügen) auf eine Konfiguration an.
+// Eine Vorlage (preset) setzt zuerst Beine und Ausstieg, ausdrücklich angegebene Werte gehen vor.
+function applyCfg(base, o) {
+  const c = { ...base, legs: base.legs.map(L => ({ ...L })) };
+  if (o.preset && o.preset !== base.preset && E.PRESETS[o.preset]) {
+    const p = E.PRESETS[o.preset];
+    c.legs = p.legs.map(L => ({ ...L }));
+    Object.assign(c, p.exit);
+  }
+  for (const [k, v] of Object.entries(o)) {
+    if (k === 'format' || k === 'legs') continue;
+    if (NUMS.has(k)) c[k] = toNum(v, k);
+    else if (BOOL.has(k)) c[k] = v === true || v === 'true' || v === 1;
+    else c[k] = v;
+  }
+  if (o.legs != null) c.legs = normLegs(o.legs);
+  if (!c.ivrMax) c.ivrMax = 100;
+  return c;
+}
+function unknownKeys(o) {
+  return Object.keys(o).filter(k => !(k in APP_BASIS) && !['format', 'legs', 'preset'].includes(k));
+}
+// Variantenpfade: "dte", "sl", "bein1.value" (1-basiert), auch "legs[0].value" (0-basiert)
+function setPath(cfg, key, v) {
+  let m = key.match(/^bein(\d+)\.(\w+)$/i) || null, idx;
+  if (m) idx = +m[1] - 1;
+  else if ((m = key.match(/^legs\[(\d+)\]\.(\w+)$/))) idx = +m[1];
+  if (m) {
+    if (!cfg.legs[idx]) fail(`Variante "${key}": Bein ${idx + 1} gibt es nicht.`);
+    cfg.legs = cfg.legs.map(L => ({ ...L }));
+    cfg.legs = normLegs(Object.assign(cfg.legs, { [idx]: { ...cfg.legs[idx], [m[2]]: v } }));
+    return cfg;
+  }
+  if (key === 'legs') { cfg.legs = normLegs(v); return cfg; }
+  return applyCfg(cfg, { [key]: v });
+}
+
+// ---------- Rechnen ----------
+function run(sym, cfg) {
+  const d = loadData(sym);
+  if (cfg.pricing === 'chain' && !d.chain) fail(`${sym} hat keine Optionsketten – pricing "model" verwenden.`);
+  if (cfg.ivMode === 'data' && !d.iv) fail(`${sym} hat keine IV-Spalte – ivMode "hv" verwenden.`);
+  const r = E.backtest(d, cfg);
+  const s = r.stats;
+  return {
+    r, sym,
+    cagr: s.cagr, maxDD: s.maxDD, sharpe: s.sharpe, calmar: s.calmar, trades: s.trades, winRate: s.winRate,
+    pf: s.profitFactor, worst: s.worstTrade, total: s.totalReturn, years: s.years,
+    modelExits: cfg.pricing === 'chain' ? s.trades - s.quotedExits - s.surfaceExits : 0,
+    skippedMargin: s.skippedMargin, maxMarginPct: s.maxMarginPct,
+    bench: s.bench, from: E.fmtDate(r.dates[0]), to: E.fmtDate(r.dates[r.dates.length - 1])
+  };
+}
+const METRICS = { sharpe: 'Sharpe', cagr: 'Rendite p.a.', calmar: 'Calmar', pf: 'Profit-Faktor' };
+function score(x, metric) { const v = x[metric]; return isFinite(v) ? v : (v === Infinity ? 99 : -99); }
+
+// Vollständige Einstellungen im App-Format (alle Felder, damit beim Einfügen nichts Altes stehen bleibt)
+function appJSON(c) {
+  const exp = { format: 'optbt-1' };
+  for (const k of Object.keys(APP_BASIS)) if (k !== 'ivrLookback' && k !== 'legs') exp[k] = c[k];
+  exp.legs = c.legs.map(L => L.kind === 'S' ? { kind: 'S', side: L.side, qty: L.qty } : { kind: L.kind, side: L.side, qty: L.qty, mode: L.mode, value: L.value, ...(L.mode === 'width' ? { ref: L.ref } : {}) });
+  return exp;
+}
+
+// ---------- Einzellauf: gleicher Text wie "Ergebnis kopieren" in der App ----------
+function resultText(res, cfg) {
+  const { r } = res, s = r.stats, b = s.bench, c = cfg;
+  const yb = new Map(b.years.map(y => [y.year, y.ret]));
+  return [
+    'OPTBT-ERGEBNIS',
+    `Daten: ${res.sym}, ${res.from} bis ${res.to}, ${r.dates.length} Handelstage`,
+    `Strategie: ${(E.PRESETS[c.preset] || { name: 'Eigene' }).name} (${E.describeLegs(c.legs)})`,
+    'Einstellungen: ' + JSON.stringify(appJSON(c)),
+    '',
+    `Rendite p.a.: ${p1(s.cagr)} (Halten: ${p1(b.cagr)}) | gesamt ${p1(s.totalReturn)}`,
+    `Max. Drawdown: ${p1(s.maxDD)} (Halten: ${p1(b.maxDD)}) | Sharpe ${f2(s.sharpe)} (Halten ${f2(b.sharpe)}) | Calmar ${f2(s.calmar)}`,
+    `Trades: ${s.trades} | Trefferquote ${p1(s.winRate)} | Ø Gewinn ${f2(s.avgWin)} | Ø Verlust ${f2(s.avgLoss)} | Profit-Faktor ${f2(s.profitFactor)}`,
+    `Bester/schlechtester Trade: ${f2(s.bestTrade)} / ${f2(s.worstTrade)} | längste Verlustserie ${s.lossStreak} | Ø Haltedauer ${f2(s.avgDays)} Tage`,
+    `Max. Kapitalbedarf: ${p1(s.maxMarginPct)} des Kapitals | Ø offene Positionen ${f2(s.avgOpen)} | übersprungen: ${s.skippedMargin} (Kapital), ${s.skippedIvr} (IV-Rang) | Gebühren ${f2(s.fees)}`,
+    'Ausstiegsgründe: ' + Object.entries(s.reasons).map(([k, v]) => `${k} ${v}`).join(', '),
+    'Jahresrenditen (Strategie / Halten): ' + s.years.map(y => `${y.year}: ${p1(y.ret)} / ${p1(yb.get(y.year))}`).join('; '),
+    c.pricing === 'chain'
+      ? `Hinweis: echte Optionskurse (DoltHub), Ausführung ${c.fill === 'bidask' ? 'zu Bid/Ask' : 'zur Mitte ± ' + c.slippage}. Einstiege zu echten Kursen; Ausstiege: ${s.quotedExits} exakt notiert bzw. Verfall, ${s.surfaceExits} aus der echten IV-Fläche des Tages (Spread geschätzt), ${res.modelExits} per Modell.`
+      : `Hinweis: Optionspreise modelliert (Black-Scholes, IV ${c.ivMode === 'hv' ? 'HV×' + c.ivMult + '+' + c.ivAdd + ' %' : c.ivMode === 'data' ? 'echte IV aus Daten' : 'fest ' + c.ivFixed + ' %'}, Skew ${c.skew}).`
+  ].join('\n');
+}
+
+// ---------- Testauftrag ----------
+function cartesian(entries) {
+  let out = [[]];
+  for (const [k, vals] of entries) out = out.flatMap(acc => vals.map(v => [...acc, [k, v]]));
+  return out;
+}
+function label(combo) { return combo.length ? combo.map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(', ') : 'Basis'; }
+function mean(a) { const f = a.filter(isFinite); return f.length ? f.reduce((x, y) => x + y, 0) / f.length : NaN; }
+function exBestYear(years) {
+  if (years.length < 2) return NaN;
+  const best = Math.max(...years.map(y => y.ret));
+  let skipped = false, g = 1;
+  for (const y of years) { if (!skipped && y.ret === best) { skipped = true; continue; } g *= 1 + y.ret; }
+  return g - 1;
+}
+
+function auftrag(o) {
+  const lines = [];
+  const out = (s = '') => lines.push(s);
+  const basisIn = o.basis || {};
+  const unk = unknownKeys(basisIn);
+  const basis = applyCfg(APP_BASIS, basisIn);
+  const symbols = (Array.isArray(o.symbole) && o.symbole.length ? o.symbole : ['SPY']).map(s => String(s).toUpperCase());
+  const metric = METRICS[o.sortierung] ? o.sortierung : 'sharpe';
+  const topN = Math.max(1, Math.min(10, Math.round(+o.top || 3)));
+  const minTrades = isFinite(+o.mindestTrades) && o.mindestTrades !== undefined ? +o.mindestTrades : 30;
+  const varEntries = Object.entries(o.varianten || {}).map(([k, v]) => [k, Array.isArray(v) ? v : [v]]);
+  for (const [k, v] of varEntries) if (!v.length) fail(`Variante "${k}" hat keine Werte.`);
+  const combos = cartesian(varEntries);
+  const periods = Array.isArray(o.zeitraeume) && o.zeitraeume.length
+    ? o.zeitraeume.map(z => ({ von: z.von || '', bis: z.bis || '' }))
+    : [{ von: '', bis: '2021-12-31' }, { von: '2022-01-01', bis: '' }];
+  const runsMain = combos.length * symbols.length;
+  if (runsMain > MAX_RUNS) fail(`${runsMain} Läufe sind zu viele (max. ${MAX_RUNS}). Bitte weniger Werte je Variante.`);
+  symbols.forEach(loadData);
+
+  // 1) Raster auf allen Symbolen, voller Zeitraum
+  const rows = combos.map((combo, i) => {
+    let cfg = { ...basis, legs: basis.legs.map(L => ({ ...L })) };
+    // Vorlage zuerst, damit ausdrücklich variierte Werte gewinnen
+    combo.filter(([k]) => k === 'preset').forEach(([k, v]) => { cfg = setPath(cfg, k, v); });
+    combo.filter(([k]) => k !== 'preset').forEach(([k, v]) => { cfg = setPath(cfg, k, v); });
+    const res = symbols.map(s => run(s, cfg));
+    const sc = mean(res.map(x => score(x, metric)));
+    const thin = res.some(x => x.trades < minTrades);
+    return { i: i + 1, combo, cfg, res, sc, thin };
+  });
+  const ranked = rows.filter(r => !r.thin).sort((a, b) => b.sc - a.sc);
+  const thinRows = rows.filter(r => r.thin);
+  const tops = ranked.slice(0, topN);
+
+  // Kopf
+  out('OPTBT-REPORT');
+  if (o.titel) out('Auftrag: ' + o.titel);
+  if (o.ziel) out('Ziel: ' + o.ziel);
+  const d0 = loadData(symbols[0]);
+  out(`Daten: ${symbols.join(', ')} (DoltHub), ${rows[0].res[0].from} bis ${rows[0].res[0].to}` + (basis.startDate || basis.endDate ? ' (begrenzt durch startDate/endDate)' : ''));
+  out(`Strategie-Basis: ${(E.PRESETS[basis.preset] || { name: 'Eigene' }).name} (${E.describeLegs(basis.legs)}), Preise: ${basis.pricing === 'chain' ? 'echte Ketten, Ausführung ' + basis.fill : 'Modell, IV ' + basis.ivMode}`);
+  out(`Getestet: ${combos.length} Varianten × ${symbols.length} Symbol(e) = ${runsMain} Läufe. Sortiert nach ${METRICS[metric]} (Mittel über die Symbole). Varianten mit < ${minTrades} Trades auf einem Symbol werden nicht gerankt.`);
+  if (unk.length) out('Unbekannte Felder in "basis" (ignoriert): ' + unk.join(', '));
+  if (d0 && !d0.chain && basis.pricing === 'chain') out('Achtung: keine Optionsketten vorhanden.');
+  out();
+
+  // 2) Tabelle aller Varianten
+  out('## Alle Varianten (voller Zeitraum)');
+  const bench = symbols.map((s, k) => `${s}: Halten ${p1(rows[0].res[k].bench.cagr)} p.a., Sharpe ${f2(rows[0].res[k].bench.sharpe)}, max. DD ${p1(rows[0].res[k].bench.maxDD)}`);
+  out('Vergleich Kaufen & Halten – ' + bench.join(' | '));
+  out();
+  out('| Nr | Variante | ' + symbols.map(s => `${s} p.a. / DD / Sharpe / Trades`).join(' | ') + ` | Ø ${METRICS[metric]} |`);
+  out('|---|---|' + symbols.map(() => '---|').join('') + '---|');
+  const order = [...ranked, ...thinRows];
+  for (const r of order) {
+    out(`| ${r.i}${r.thin ? '*' : ''} | ${label(r.combo)} | ` + r.res.map(x => `${p1(x.cagr)} / ${p1(x.maxDD)} / ${f2(x.sharpe)} / ${x.trades}`).join(' | ') + ` | ${f2(r.sc)} |`);
+  }
+  if (thinRows.length) out(`\n* zu wenige Trades (< ${minTrades}), nicht gerankt.`);
+  out();
+
+  if (!tops.length) {
+    out('Keine Variante hat genügend Trades für ein Ranking.');
+    return lines.join('\n');
+  }
+
+  // 3) Robustheit der besten Varianten
+  out(`## Top ${tops.length}: Robustheit`);
+  const sym0 = symbols;
+  tops.forEach((t, rank) => {
+    out();
+    out(`### ${rank + 1}. Variante ${t.i}: ${label(t.combo)}`);
+    const warn = [];
+    for (const x of t.res) {
+      const exb = exBestYear(x.years);
+      out(`${x.sym}: ${p1(x.cagr)} p.a. (Halten ${p1(x.bench.cagr)}), max. DD ${p1(x.maxDD)} (Halten ${p1(x.bench.maxDD)}), Sharpe ${f2(x.sharpe)}, Calmar ${f2(x.calmar)}, ${x.trades} Trades, Treffer ${p1(x.winRate)}, Profit-Faktor ${f2(x.pf)}, schlechtester Trade ${f2(x.worst)}, max. Kapitalbedarf ${p1(x.maxMarginPct)}`);
+      out(`  Jahre: ` + x.years.map(y => `${y.year} ${p1(y.ret)}`).join(', '));
+      if (isFinite(exb) && exb <= 0 && x.total > 0) warn.push(`${x.sym}: Ohne das beste Jahr bleibt kein Gewinn (${p1(exb)}) – Ergebnis hängt an einem Jahr.`);
+      if (x.trades && x.modelExits / x.trades > 0.2) warn.push(`${x.sym}: ${x.modelExits} von ${x.trades} Ausstiegen nur per Modell bewertet.`);
+      if (x.skippedMargin > x.trades) warn.push(`${x.sym}: ${x.skippedMargin} Einstiege wegen Kapital übersprungen.`);
+      if (x.pf < 1 && x.total > 0) warn.push(`${x.sym}: Profit-Faktor ${f2(x.pf)} < 1 – die Optionstrades verlieren, der Gewinn stammt nur aus Zinsen auf das Bargeld (cashInterest).`);
+      if (x.maxDD > x.bench.maxDD) warn.push(`${x.sym}: Drawdown größer als bei Kaufen & Halten.`);
+    }
+    // Teilzeiträume
+    const per = [];
+    for (const z of periods) {
+      const cfg = { ...t.cfg, startDate: z.von, endDate: z.bis };
+      for (const s of sym0) {
+        let x;
+        try { x = run(s, cfg); } catch (e) { continue; }
+        per.push(`${s} ${x.from}–${x.to}: ${p1(x.cagr)} p.a. (Halten ${p1(x.bench.cagr)}), DD ${p1(x.maxDD)}, Sharpe ${f2(x.sharpe)}, ${x.trades} Trades`);
+        if (x.cagr < 0) warn.push(`${s}: Verlust im Zeitraum ${x.from} bis ${x.to} (${p1(x.cagr)} p.a.).`);
+      }
+    }
+    out('Teilzeiträume: ' + (per.length ? '\n  ' + per.join('\n  ') : 'keine'));
+    // Ausführung und Preismodell
+    if (t.cfg.pricing === 'chain') {
+      const alt = t.cfg.fill === 'bidask' ? 'mid' : 'bidask';
+      const fx = symbols.map(s => run(s, { ...t.cfg, fill: alt }));
+      const mx = symbols.map(s => run(s, { ...t.cfg, pricing: 'model', ivMode: 'data' }));
+      out(`Ausführung "${alt}" statt "${t.cfg.fill}": ` + fx.map(x => `${x.sym} ${p1(x.cagr)} p.a., Sharpe ${f2(x.sharpe)}`).join(' | '));
+      out('Zum Vergleich Modell (Black-Scholes, echte IV): ' + mx.map(x => `${x.sym} ${p1(x.cagr)} p.a., Sharpe ${f2(x.sharpe)}`).join(' | '));
+      fx.forEach((x, k) => {
+        const [bid, mid] = t.cfg.fill === 'bidask' ? [t.res[k].cagr, x.cagr] : [x.cagr, t.res[k].cagr];
+        if (mid - bid > Math.max(0.02, Math.abs(bid) * 0.5)) warn.push(`${x.sym}: stark spread-empfindlich (mid ${p1(mid)} gegenüber Bid/Ask ${p1(bid)} p.a.) – reale Ausführung entscheidet.`);
+      });
+    }
+    // Nachbarn im Raster: Plateau oder Einzelspitze?
+    const nb = rows.filter(r => r !== t && r.combo.filter(([k, v], j) => JSON.stringify(v) !== JSON.stringify(t.combo[j][1])).length === 1 &&
+      r.combo.every(([k, v], j) => { const vals = varEntries[j][1].map(w => JSON.stringify(w)); return Math.abs(vals.indexOf(JSON.stringify(v)) - vals.indexOf(JSON.stringify(t.combo[j][1]))) <= 1; }));
+    if (nb.length) {
+      const nbs = mean(nb.map(r => r.sc));
+      out(`Nachbarn im Raster (${nb.length}): Ø ${METRICS[metric]} ${f2(nbs)}, schwächster ${f2(Math.min(...nb.map(r => r.sc)))} (diese Variante ${f2(t.sc)})`);
+      if (t.sc > 0 && nbs < t.sc * 0.6) warn.push('Einzelspitze: direkte Nachbarn im Raster sind deutlich schlechter – Verdacht auf Überanpassung.');
+    }
+    out('Warnungen: ' + (warn.length ? '\n  - ' + warn.join('\n  - ') : 'keine'));
+    out('JSON für die App: ' + JSON.stringify(appJSON(t.cfg)));
+  });
+  out();
+  out(`Hinweis: Es wurden ${combos.length} Varianten getestet. Die beste ist zum Teil Glück (Mehrfachtests) – entscheidend sind Plateau, Teilzeiträume und andere Symbole, nicht der Spitzenwert.`);
+  return lines.join('\n');
+}
+
+// ---------- Aufruf ----------
+function main() {
+  const args = process.argv.slice(2);
+  let sym = 'SPY', outFile = null, input = null;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--sym') sym = args[++i];
+    else if (args[i] === '--out') outFile = args[++i];
+    else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 9).join('\n')); return; }
+    else input = args[i];
+  }
+  if (!input) fail('Aufruf: node tools/bt.js auftrag.json  |  node tools/bt.js --sym SPY einstellungen.json');
+  const raw = input === '-' ? fs.readFileSync(0, 'utf8') : input.trim().startsWith('{') ? input : fs.readFileSync(input, 'utf8');
+  const o = parseJSONText(raw);
+  let text;
+  if (o.format === 'optbt-auftrag-1' || o.basis || o.varianten) text = auftrag(o);
+  else {
+    const cfg = applyCfg(APP_BASIS, o);
+    const unk = unknownKeys(o);
+    text = resultText(run(sym, cfg), cfg) + (unk.length ? '\nUnbekannte Felder (ignoriert): ' + unk.join(', ') : '');
+  }
+  console.log(text);
+  if (outFile) fs.writeFileSync(outFile, text + '\n');
+}
+
+if (require.main === module) main();
+module.exports = { auftrag, applyCfg, resultText, run, APP_BASIS };

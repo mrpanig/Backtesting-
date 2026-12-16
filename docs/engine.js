@@ -698,7 +698,27 @@
     return out;
   }
 
-  const api = { bs, normCdf, normInv, strikeForDelta, rollingHV, autoStrikeStep, backtest, preview, marginPerUnit, payoffAt, demoData, parseCSV, parseDate, fmtDate, DEFAULTS, DAY_MS };
+  // ---------- Strategie-Vorlagen (gemeinsam für App und tools/bt.js) ----------
+  const legP = (side, mode, value, ref) => ({ kind: 'P', side, qty: 1, mode, value, ref: ref || 1 });
+  const legC = (side, mode, value, ref) => ({ kind: 'C', side, qty: 1, mode, value, ref: ref || 1 });
+  const credit = { pt: 50, sl: 200, closeDte: 21 };
+  const PRESETS = {
+    csp: { name: 'Cash-Secured Put', legs: [legP(-1, 'delta', 0.3)], exit: credit },
+    cc: { name: 'Covered Call', legs: [{ kind: 'S', side: 1, qty: 1 }, legC(-1, 'delta', 0.3)], exit: { pt: 0, sl: 0, closeDte: 0 } },
+    bps: { name: 'Bull-Put-Spread', legs: [legP(-1, 'delta', 0.3), legP(1, 'width', -10, 1)], exit: credit },
+    bcs: { name: 'Bear-Call-Spread', legs: [legC(-1, 'delta', 0.3), legC(1, 'width', 10, 1)], exit: credit },
+    ic: { name: 'Iron Condor', legs: [legP(-1, 'delta', 0.16), legP(1, 'width', -10, 1), legC(-1, 'delta', 0.16), legC(1, 'width', 10, 3)], exit: credit },
+    ss: { name: 'Short Strangle', legs: [legP(-1, 'delta', 0.16), legC(-1, 'delta', 0.16)], exit: credit },
+    lstr: { name: 'Long Straddle', legs: [legC(1, 'pct', 0), legP(1, 'width', 0, 1)], exit: { pt: 50, sl: 40, closeDte: 14 } },
+    lc: { name: 'Long Call', legs: [legC(1, 'delta', 0.5)], exit: { pt: 100, sl: 50, closeDte: 14 } },
+    lp: { name: 'Long Put', legs: [legP(1, 'delta', 0.5)], exit: { pt: 100, sl: 50, closeDte: 14 } }
+  };
+  // Kurzbeschreibung der Beine, z. B. "−P +P"
+  function describeLegs(legs) {
+    return legs.map(L => (L.side > 0 ? '+' : '−') + (L.qty > 1 ? L.qty : '') + (L.kind === 'S' ? 'Aktie' : L.kind)).join(' ');
+  }
+
+  const api = { bs, normCdf, normInv, strikeForDelta, rollingHV, autoStrikeStep, backtest, preview, marginPerUnit, payoffAt, demoData, parseCSV, parseDate, fmtDate, DEFAULTS, DAY_MS, PRESETS, describeLegs };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.OptEngine = api;
 })(typeof window !== 'undefined' ? window : this);

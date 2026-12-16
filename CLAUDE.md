@@ -1,5 +1,14 @@
 # Projekt-Kontext für KI-Assistenten
 
+## Testauftrag? Zuerst lesen
+Beginnt eine Nachricht mit „Testauftrag“ oder enthält sie JSON mit `"format":"optbt-auftrag-1"`, dann ist das **keine Programmieraufgabe**:
+1. JSON unverändert in eine Datei im Scratchpad (oder `/tmp`) schreiben und `node tools/bt.js <datei>` ausführen. Ist es ein einzelnes `"format":"optbt-1"`, stattdessen `node tools/bt.js --sym SPY <datei>`.
+2. Den Bericht („OPTBT-REPORT“ bzw. „OPTBT-ERGEBNIS“) **vollständig und unverändert** in einem Codeblock ausgeben, damit er in den Strategie-Chat kopiert werden kann.
+3. Danach höchstens 3–5 Sätze eigene Einordnung (Plateau oder Spitze, Warnungen, Auffälligkeiten). Keine Anlageberatung, keine neuen Varianten ungefragt rechnen.
+4. Nichts an App, Engine oder Daten ändern, nichts committen. Bricht das Skript mit „Fehler:“ ab, die Meldung zeigen und sagen, was im Auftrag zu korrigieren ist.
+5. Fehlen Daten zu einem Symbol, nur nach Rückfrage mit `python3 tools/dolthub_fetch.py SYM` laden (braucht Zugang zu www.dolthub.com).
+Das Format steht in `CHAT-ANLEITUNG.md` (Abschnitt „Testaufträge für Claude Code“).
+
 Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `docs/` und einen älteren Python-RSL-Backtest (`main.py`, nicht Teil der App).
 
 ## Grundregeln
@@ -21,6 +30,8 @@ Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `
 | `docs/data/` | Echte Daten von DoltHub: `SYM.csv` (date, close, iv, hv), `SYM.chain.json` (Optionsketten), `index.json`. |
 | `tools/dolthub_fetch.py` | Lädt/aktualisiert diese Daten (`python3 tools/dolthub_fetch.py SPY DIA AAPL`); braucht Netzzugang zu www.dolthub.com. |
 | `tests/engine.test.js` | Tests der Engine (`node --test tests/*.test.js`). |
+| `tools/bt.js` | Kommandozeilen-Tester für Testaufträge (`optbt-auftrag-1` → OPTBT-REPORT) und Einzelläufe (`optbt-1` → OPTBT-ERGEBNIS wie in der App). |
+| `tests/bt.test.js` | Tests von `tools/bt.js` mit den echten Daten. |
 
 ## Engine (`engine.js`)
 - `backtest(data, cfg)` → `{ cfg, dates, equity, bench, trades, stats }`
@@ -33,10 +44,10 @@ Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `
 - Weitere Funktionen: `bs`, `strikeForDelta`, `rollingHV`, `demoData`, `parseCSV`, `normCdf`, `normInv`.
 
 ## Austauschformat mit dem Strategie-Chat
-`cfgExport()` in `app.js` erzeugt `{"format":"optbt-1", …}` mit allen Feldern aus `SHARE` plus `legs`. Das Format ist in `CHAT-ANLEITUNG.md` (Projektanweisungen) dokumentiert. **Bei neuen oder umbenannten Einstellungen die Anleitung mitpflegen.** `resultText()` erzeugt den Text „OPTBT-ERGEBNIS“.
+`cfgExport()` in `app.js` erzeugt `{"format":"optbt-1", …}` mit allen Feldern aus `SHARE` plus `legs`. Das Format ist in `CHAT-ANLEITUNG.md` (Projektanweisungen) dokumentiert. **Bei neuen oder umbenannten Einstellungen die Anleitung mitpflegen.** `resultText()` erzeugt den Text „OPTBT-ERGEBNIS“; `tools/bt.js` erzeugt denselben Text (bei Änderungen beide anpassen) und kennt die App-Standardwerte in `APP_BASIS` (bei geänderten Formular-Standards mitpflegen).
 
 ## Typische Änderungen
-- **Neue Strategie-Vorlage:** Eintrag in `PRESETS` in `app.js` und `<option>` in `#preset` in `index.html`.
+- **Neue Strategie-Vorlage:** Eintrag in `PRESETS` in `engine.js` (App und `tools/bt.js` nutzen dieselben) und `<option>` in `#preset` in `index.html`.
 - **Neue Einstellung:**
   1. Feld in `index.html` (stabile `id`)
   2. ID in `FIELDS` in `app.js`

@@ -1,4 +1,4 @@
-// Ausführen mit: node --test tests/
+// Ausführen mit: node --test tests/*.test.js
 const test = require('node:test');
 const assert = require('node:assert');
 const E = require('../docs/engine.js');

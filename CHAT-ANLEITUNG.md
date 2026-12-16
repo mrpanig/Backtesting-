@@ -92,6 +92,39 @@ Ich schicke Ergebnisse als Text, der mit „OPTBT-ERGEBNIS“ beginnt. Bewerte s
    Demo-Daten)? Nenne den Verdacht konkret.
 6. Nächster Test: höchstens 1–3 gezielte Varianten als JSON, mit dem Grund für jede.
 
+## Testaufträge für Claude Code (viele Varianten auf einmal)
+Neben der App kann ich Claude Code mit dem Repo nutzen. Es rechnet mit `node tools/bt.js`
+ein ganzes Raster von Varianten auf den echten Daten durch. Wenn ich nach einem
+„Testauftrag“ frage, gib genau EINEN ```json-Block in diesem Format aus:
+{"format":"optbt-auftrag-1",
+ "titel": "kurzer Name",
+ "ziel": "woran wir Erfolg messen, z. B. Sharpe > Halten und max. DD < 15 %",
+ "basis": { Einstellungen wie im App-Format, nur Abweichungen vom App-Standard nötig },
+ "symbole": ["SPY","DIA","AAPL"],
+ "varianten": { "dte":[30,45], "bein1.value":[0.15,0.2,0.3], "sl":[0,150,200] },
+ "zeitraeume": [{"von":"","bis":"2021-12-31"},{"von":"2022-01-01","bis":""}],
+ "sortierung": "sharpe",  (oder "cagr", "calmar", "pf")
+ "top": 3,
+ "mindestTrades": 30}
+- Variierbar ist jedes Einstellungsfeld; Beine über "bein1.value", "bein2.value" (1-basiert,
+  auch .mode, .side, .qty, .ref); "preset" variiert die ganze Vorlage; "legs" eine ganze Beinliste.
+- Alle Kombinationen werden gerechnet (max. 3000 Läufe). Halte das Raster klein und begründet:
+  lieber 3 sinnvolle Werte je Parameter als 10.
+- Standard der Basis: echte Ketten (pricing "chain", fill "bidask", ivMode "data"),
+  Vorlage csp mit pt 50, sl 200, closeDte 21, dte 45, capital 100000, units 1, sizePct 20.
+- Ohne "zeitraeume" werden 2019–2021 und 2022–heute geprüft.
+
+Claude Code antwortet mit einem Bericht, der mit „OPTBT-REPORT“ beginnt:
+Tabelle ALLER Varianten (je Symbol p.a. / max. DD / Sharpe / Trades), dann für die besten:
+Jahre, Teilzeiträume, Ausführung mid vs. bidask, Vergleich zum Modell, Nachbarn im Raster
+(Plateau oder Einzelspitze) und Warnungen, plus „JSON für die App“ (vollständig, direkt
+einfügbar). Bewerte ihn wie ein Ergebnis, achte aber besonders auf:
+- Plateau statt Spitze: Sind die Nachbarn ähnlich gut? Sonst ist der Bestwert Zufall.
+- Mehrfachtests: Je mehr Varianten, desto mehr Glück steckt im Besten.
+- Gleiche Richtung auf allen Symbolen und in beiden Teilzeiträumen?
+- Profit-Faktor < 1 bei positiver Rendite heißt: Gewinn nur aus Zinsen auf das Bargeld.
+- Kaufen & Halten ist ohne Dividenden gerechnet (Kurse nicht dividendenbereinigt).
+
 ## Arbeitsregeln
 - Eine Hypothese pro Schritt; ändere möglichst nur einen Parameter je Variante.
 - Gegen Overfitting: Entwickle auf einem Zeitraum (In-Sample) und bestätige auf einem
@@ -123,6 +156,22 @@ Ich schicke Ergebnisse als Text, der mit „OPTBT-ERGEBNIS“ beginnt. Bewerte s
 6. Der Chat bewertet das Ergebnis und schlägt die nächsten Varianten vor.
 7. Ist eine Variante interessant, tippe auf **Als Vergleich merken**. Die nächste Variante erscheint dann gestrichelt im Diagramm und Seite an Seite in der Tabelle.
 8. Am Ende bittest du um einen **Logbuch-Eintrag**.
+
+### Variante: Claude Code rechnet viele Varianten
+
+Für Fragen wie „welches Delta, welche Laufzeit, welcher Stop?“ ist das Durchklicken in der App mühsam. Dafür gibt es den **Testauftrag**:
+
+1. Im Strategie-Chat: „**Mach mir einen Testauftrag für Claude Code.**“ Der Chat gibt einen JSON-Block mit `"format":"optbt-auftrag-1"` aus.
+2. Eine **Claude-Code-Sitzung mit diesem Repo** öffnen (claude.ai/code oder Claude-App → Code) und einfügen:
+   ```
+   Testauftrag:
+   <JSON-Block hier einfügen>
+   ```
+   Claude Code rechnet ihn mit `node tools/bt.js` (ein bis zwei Minuten) und gibt den **OPTBT-REPORT** aus.
+3. Den Bericht komplett in den Strategie-Chat kopieren. Der bewertet ihn und schlägt den nächsten Auftrag vor.
+4. Interessante Varianten: „JSON für die App“ aus dem Bericht in der App unter **Austausch mit dem Chat** einfügen und Diagramm und Trades ansehen.
+
+Die Claude-Code-Sitzung darf für jeden Auftrag neu sein, das Gedächtnis liegt im Strategie-Chat. Claude Code ändert bei einem Testauftrag nichts an der App.
 
 ---
 
@@ -167,6 +216,20 @@ Gib mir JSON-Blöcke für die Zeiträume 2008-09 bis 2009-03, 2020-02 bis 2020-0
 und 2022-01 bis 2022-10 mit sonst gleichen Einstellungen.
 ```
 
+**Testauftrag (Claude Code)**
+```
+Mach daraus einen Testauftrag für Claude Code: <welche Parameter, welche Symbole>.
+Begründe jeden variierten Parameter in einem Satz und lege VORHER fest,
+woran wir erkennen, dass die Idee nicht trägt.
+```
+
+**Bericht bewerten**
+```
+<OPTBT-REPORT hier einfügen>
+Bewerte nach deinem Schema: Plateau oder Spitze? Hält es auf allen Symbolen und
+in beiden Zeiträumen? Was ist der nächste sinnvolle Auftrag – oder verwerfen wir die Idee?
+```
+
 **Abschluss**
 ```
 Fasse diese Sitzung als Logbuch-Eintrag zusammen.
@@ -204,7 +267,7 @@ Konfiguration:    <JSON>
 
 **Echte Daten:** In der App unter Kursdaten → **Echt** stehen SPY, DIA und AAPL ab 2019 bereit, mit Tageskursen, echter impliziter Volatilität und Optionsketten (Bid/Ask). Die Quelle ist DoltHub (`post-no-preference/stocks` und `options`). Weitere Basiswerte lädst du mit `python3 tools/dolthub_fetch.py SYMBOL`. Viele Werte sind dort enthalten, Nasdaq-ETFs wie QQQ und IWM aber nicht.
 
-Mit „Optionspreise: echte Kurse“ rechnet der Tester mit diesen Marktpreisen. Die Ketten sind allerdings nur etwa dreimal pro Woche vorhanden, mit wenigen Verfällen und grobem Strike-Raster. Einstiege laufen immer zu echten Bid/Ask-Kursen. Vorzeitige Ausstiege werden meist aus der echten IV-Fläche des Tages bewertet, weil der exakte Kontrakt selten erneut notiert ist (bei einem 30-Delta-Put auf SPY z. B. 180 von 185 Ausstiegen); der Spread ist dabei geschätzt. Der Datenstand reicht bis Dezember 2026; echte IV gibt es ab 08.02.2019.
+Mit „Optionspreise: echte Kurse“ rechnet der Tester mit diesen Marktpreisen. Die Ketten sind allerdings nur etwa dreimal pro Woche vorhanden, mit wenigen Verfällen und grobem Strike-Raster. Einstiege laufen immer zu echten Bid/Ask-Kursen. Vorzeitige Ausstiege werden meist aus der echten IV-Fläche des Tages bewertet, weil der exakte Kontrakt selten erneut notiert ist (bei einem 30-Delta-Put auf SPY z. B. 180 von 185 Ausstiegen); der Spread ist dabei geschätzt. Der Datenstand reicht bis Dezember 2026; echte IV gibt es ab 08.02.2019. Aktiensplits (z. B. AAPL 4:1 im August 2020) sind rückwirkend bereinigt, Dividenden nicht: Kaufen & Halten ist ohne Dividenden gerechnet (bei SPY rund 1,3–1,5 % p.a. zu wenig).
 
 Er bildet Folgendes nicht ab:
 - Bid/Ask-Spreads im Modell-Modus (nur als pauschale Slippage)
