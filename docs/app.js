@@ -24,7 +24,8 @@ const FIELDS = ['demoYears', 'demoStart', 'demoDrift', 'demoVol', 'demoSeed', 'c
   'preset', 'dte', 'entryWeekday', 'waitDays', 'expiryFriday', 'pt', 'sl', 'closeDte',
   'ivMode', 'hvLookback', 'ivMult', 'ivAdd', 'ivFixed', 'skew', 'r', 'q', 'commission', 'slippage', 'strikeStep',
   'capital', 'units', 'startDate', 'endDate', 'cashInterest',
-  'maxPos', 'entryGap', 'ivrMin', 'ivrMax', 'sizing', 'sizePct', 'marginCheck', 'pricing', 'fill', 'doltSym'];
+  'maxPos', 'entryGap', 'ivrMin', 'ivrMax', 'sizing', 'sizePct', 'marginCheck', 'pricing', 'fill', 'doltSym',
+  'rData', 'divs', 'earnAvoid'];
 
 let legs = PRESETS.csp.legs.map(l => ({ ...l }));
 let src = 'demo';
@@ -102,7 +103,8 @@ function setData(d, persist) {
   data = d;
   const st = $('dataStatus');
   st.classList.remove('err');
-  const extra = [d.iv ? 'mit echter IV' : '', d.chain ? nf0.format(d.chain.length) + ' Optionsketten' : ''].filter(Boolean).join(', ');
+  const extra = [d.iv ? 'mit echter IV' : '', d.chain ? nf0.format(d.chain.length) + ' Optionsketten' : '',
+    d.div ? 'Dividenden' : '', d.earn ? 'Quartalszahlen' : '', d.rate ? 'echte Zinsen' : ''].filter(Boolean).join(', ');
   st.textContent = `${d.symbol}: ${nf0.format(d.close.length)} Handelstage, ${E.fmtDate(d.dates[0])} bis ${E.fmtDate(d.dates[d.dates.length - 1])}, letzter Kurs ${nf2.format(d.close[d.close.length - 1])}${extra ? ' · ' + extra : ''}`;
   $('dataSum').textContent = d.symbol;
   if (persist) store.set(DATA_STORE, d);
@@ -153,6 +155,7 @@ async function loadDolt(sym, setModes) {
     d.symbol = sym;
     try { d.chain = JSON.parse(await fetchText(`data/${encodeURIComponent(sym)}.chain.json`, sym + '-Optionsketten')); }
     catch (e) { d.chain = null; }
+    try { E.attachRates(d, await fetchText('data/rates.csv', 'Zinsen')); } catch (e) { /* ohne echte Zinsen weiter */ }
     if (setModes) {
       if (d.iv) $('ivMode').value = 'data';
       if (d.chain) $('pricing').value = 'chain';
@@ -217,7 +220,8 @@ function readCfg() {
     ivMode: $('ivMode').value, hvLookback: int('hvLookback', 2), ivMult: num('ivMult'), ivAdd: num('ivAdd'), ivFixed: num('ivFixed'), skew: num('skew'),
     pricing: $('pricing').value, fill: $('fill').value,
     r: num('r'), q: num('q'), commission: num('commission'), slippage: num('slippage'), strikeStep: num('strikeStep'),
-    cashInterest: $('cashInterest').checked, startDate: $('startDate').value, endDate: $('endDate').value
+    cashInterest: $('cashInterest').checked, startDate: $('startDate').value, endDate: $('endDate').value,
+    rData: $('rData').checked, divs: $('divs').checked, earnAvoid: $('earnAvoid').checked
   };
 }
 function summarize() {
@@ -348,7 +352,8 @@ function resultText() {
     `Max. Drawdown: ${p1(s.maxDD)} (Halten: ${p1(b.maxDD)}) | Sharpe ${f2(s.sharpe)} (Halten ${f2(b.sharpe)}) | Calmar ${f2(s.calmar)}`,
     `Trades: ${s.trades} | Trefferquote ${p1(s.winRate)} | Ø Gewinn ${f2(s.avgWin)} | Ø Verlust ${f2(s.avgLoss)} | Profit-Faktor ${f2(s.profitFactor)}`,
     `Bester/schlechtester Trade: ${f2(s.bestTrade)} / ${f2(s.worstTrade)} | längste Verlustserie ${s.lossStreak} | Ø Haltedauer ${f2(s.avgDays)} Tage`,
-    `Max. Kapitalbedarf: ${p1(s.maxMarginPct)} des Kapitals | Ø offene Positionen ${f2(s.avgOpen)} | übersprungen: ${s.skippedMargin} (Kapital), ${s.skippedIvr} (IV-Rang) | Gebühren ${f2(s.fees)}`,
+    `Max. Kapitalbedarf: ${p1(s.maxMarginPct)} des Kapitals | Ø offene Positionen ${f2(s.avgOpen)} | übersprungen: ${s.skippedMargin} (Kapital), ${s.skippedIvr} (IV-Rang), ${s.skippedEarn} (Quartalszahlen) | Gebühren ${f2(s.fees)}`,
+    `Zinsen: ${s.ratesReal ? 'echte US-Zinsen (T-Bill 3 Monate)' : 'fest ' + c.r + ' %'} | Dividenden: ${s.benchDivs ? 'echt (Halten inkl. wieder angelegter Dividenden; Dividenden auf Aktien-Beine ' + f2(s.divIncome) + ')' : 'nicht berücksichtigt (Halten ohne Dividenden)'}`,
     'Ausstiegsgründe: ' + Object.entries(s.reasons).map(([k, v]) => `${k} ${v}`).join(', '),
     'Jahresrenditen (Strategie / Halten): ' + s.years.map(y => `${y.year}: ${p1(y.ret)} / ${p1(yb.get(y.year))}`).join('; '),
     c.pricing === 'chain'
@@ -406,7 +411,7 @@ function render() {
       ${kpi('Schlechtester Trade', money(s.worstTrade), 'neg', 'Verlustserie max. ' + s.lossStreak + ' Trades')}
       ${kpi('Kapitalbedarf max.', pct(s.maxMarginPct), '', 'Ø ' + f2(s.avgOpen) + ' Pos. offen' + (s.skippedMargin ? ' · ' + s.skippedMargin + '× zu wenig Kapital' : ''))}
     </div>
-    ${s.skippedIvr ? `<p class="note">${nf0.format(s.skippedIvr)} mögliche Einstiegstage wegen IV-Rang-Filter ausgelassen. Gebühren gesamt ${money(s.fees)}.</p>` : `<p class="note">Gebühren gesamt ${money(s.fees)} · Ø Haltedauer ${nf0.format(s.avgDays || 0)} Tage.</p>`}
+    <p class="note">${s.skippedIvr ? nf0.format(s.skippedIvr) + ' mögliche Einstiegstage wegen IV-Rang-Filter ausgelassen · ' : ''}${s.skippedEarn ? nf0.format(s.skippedEarn) + ' wegen Quartalszahlen ausgelassen · ' : ''}Gebühren gesamt ${money(s.fees)} · Ø Haltedauer ${nf0.format(s.avgDays || 0)} Tage${s.divIncome ? ' · Dividenden auf Aktien ' + money(s.divIncome) : ''}.<br>Zinsen: ${s.ratesReal ? 'echte US-Zinsen' : 'fest ' + nf2.format(r.cfg.r) + ' %'} · Kaufen &amp; Halten ${s.benchDivs ? 'mit' : 'ohne'} Dividenden.</p>
     <div class="chart" id="chart"><svg id="eqSvg" height="260" aria-label="Kapitalkurve"></svg><svg id="ddSvg" height="90" aria-label="Drawdown"></svg><div id="tip"></div></div>
     <div class="legend"><span style="--c:var(--acc)">Strategie</span><span style="--c:var(--bench)">Kaufen &amp; Halten ${esc(data.symbol)}</span>${compare ? '<span style="--c:var(--cmp)">Vergleich</span>' : ''}<span style="--c:var(--neg)">Drawdown Strategie</span></div>
     ${compare ? `<h3>Vergleich</h3>
@@ -433,7 +438,7 @@ function render() {
     <div class="tools"><button type="button" id="more" hidden>Weitere Trades zeigen</button></div>
     <p class="note">${r.cfg.pricing === 'chain'
       ? `Echte Optionskurse (DoltHub): Einstiege zu echten Kursen. Ausstiege: ${nf0.format(s.quotedExits)} exakt notiert oder Verfall, ${nf0.format(s.surfaceExits)} aus der echten IV-Fläche desselben Tages bewertet (der genaue Strike/Verfall war nicht notiert; Spread vom nächsten Kurs), ${nf0.format(s.trades - s.quotedExits - s.surfaceExits)} per Modell (in der Liste mit * markiert).`
-      : `Optionspreise sind modelliert (Black-Scholes, ${r.cfg.ivMode === 'data' ? 'echte IV aus den Daten' : 'IV aus historischer Volatilität'}), keine echten Marktpreise.`} Kapitalbedarf ist eine Schätzung; vorzeitige Ausübung und Dividendensprünge werden nicht berücksichtigt.</p>`;
+      : `Optionspreise sind modelliert (Black-Scholes, ${r.cfg.ivMode === 'data' ? 'echte IV aus den Daten' : 'IV aus historischer Volatilität'}), keine echten Marktpreise.`} Kapitalbedarf ist eine Schätzung; vorzeitige Ausübung (z. B. von Short Calls vor dem Dividendentermin) wird nicht berücksichtigt.</p>`;
   shown = 30;
   renderTrades();
   $('more').addEventListener('click', () => { shown += 100; renderTrades(); });
@@ -537,6 +542,7 @@ $('runBtn').addEventListener('click', () => {
         const st = result.stats, why = [];
         if (st.skippedMargin) why.push(`${st.skippedMargin}× reichte das Kapital nicht (Kapitalbedarf je Einheit siehe Auszahlungsprofil – Startkapital oder „% vom Kapital“ erhöhen)`);
         if (st.skippedIvr) why.push(`${st.skippedIvr} Tage durch den IV-Rang-Filter ausgeschlossen`);
+        if (st.skippedEarn) why.push(`${st.skippedEarn} Tage wegen Quartalszahlen ausgeschlossen`);
         throw new Error('Keine Trades im Zeitraum. ' + (why.length ? 'Grund: ' + why.join('; ') + '.' : 'Zeitraum oder Einstiegsregeln prüfen.'));
       }
       render();

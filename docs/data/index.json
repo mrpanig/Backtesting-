@@ -16,11 +16,51 @@
   "source": "DoltHub post-no-preference/stocks + options"
  },
  {
+  "symbol": "KO",
+  "from": "2019-01-02",
+  "to": "2026-12-15",
+  "days": 2000,
+  "snapshots": 1334,
+  "source": "DoltHub post-no-preference/stocks + options"
+ },
+ {
+  "symbol": "NVDA",
+  "from": "2019-01-02",
+  "to": "2026-12-15",
+  "days": 1997,
+  "snapshots": 1335,
+  "source": "DoltHub post-no-preference/stocks + options"
+ },
+ {
   "symbol": "SPY",
   "from": "2019-01-02",
   "to": "2026-12-14",
   "days": 1997,
   "snapshots": 1327,
+  "source": "DoltHub post-no-preference/stocks + options"
+ },
+ {
+  "symbol": "XLE",
+  "from": "2019-01-02",
+  "to": "2026-12-15",
+  "days": 1998,
+  "snapshots": 1332,
+  "source": "DoltHub post-no-preference/stocks + options"
+ },
+ {
+  "symbol": "XLF",
+  "from": "2019-01-02",
+  "to": "2026-12-15",
+  "days": 2001,
+  "snapshots": 1328,
+  "source": "DoltHub post-no-preference/stocks + options"
+ },
+ {
+  "symbol": "XLK",
+  "from": "2019-01-02",
+  "to": "2026-12-15",
+  "days": 1996,
+  "snapshots": 1334,
   "source": "DoltHub post-no-preference/stocks + options"
  }
 ]

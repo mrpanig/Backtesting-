@@ -184,6 +184,7 @@ h3.mini{font-size:15px;margin:8px 0 0}
       <label>IV-Rang min.<input id="ivrMin" inputmode="numeric" value="0"></label>
       <label>IV-Rang max.<input id="ivrMax" inputmode="numeric" value="100"></label>
     </div>
+    <label class="chk"><input type="checkbox" id="earnAvoid"> Keine Position über Quartalszahlen halten (nur Einzelaktien mit Terminen)</label>
     <p class="note">IV-Rang 0–100: Lage der heutigen IV zwischen Tief und Hoch der letzten 12 Monate (nur bei IV aus hist. Vola). Z. B. min. 50 = nur verkaufen, wenn Optionen relativ teuer sind.</p>
     <p class="note">0 = Regel aus. Gewinn/Verlust wird relativ zur bei Eröffnung gezahlten bzw. erhaltenen Prämie gemessen.</p>
   </div>
@@ -213,6 +214,9 @@ h3.mini{font-size:15px;margin:8px 0 0}
       <label>Slippage je Aktie<input id="slippage" inputmode="decimal" value="0,02"></label>
       <label>Strike-Raster (0 = auto)<input id="strikeStep" inputmode="decimal" value="0"></label>
     </div>
+    <label class="chk"><input type="checkbox" id="rData" checked> Echte Zinsen verwenden (US-T-Bill, statt des festen Zinses)</label>
+    <label class="chk"><input type="checkbox" id="divs" checked> Echte Dividenden verwenden (Halten mit Dividenden, Aktien-Beine, Modell)</label>
+    <p class="note">Gilt nur für Daten mit Zins- bzw. Dividendenangaben (Quelle „Echt“). Sonst gelten Zins und Dividende % p.a. von oben.</p>
   </div>
 </details>
 

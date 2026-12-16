@@ -183,3 +183,50 @@ test('IV aus Daten und CSV mit IV-Spalte', () => {
   near(pv.sigma, 0.18, 1e-12);
   assert.throws(() => E.backtest(E.demoData({ years: 1 }), { ivMode: 'data' }), /keine implizite Volatilität/);
 });
+
+test('Dividenden: Halten mit wieder angelegten Dividenden, Aktien-Bein erhält sie', () => {
+  const data = E.demoData({ years: 2, seed: 3 });
+  data.div = data.close.map((_, i) => i % 63 === 30 ? 1 : 0);
+  const cfg = { legs: [{ kind: 'S', side: 1, qty: 1 }], dte: 30, cashInterest: false, commission: 0, slippage: 0 };
+  const a = E.backtest(data, { ...cfg, divs: false });
+  const b = E.backtest(data, { ...cfg, divs: true });
+  assert.ok(b.stats.bench.totalReturn > a.stats.bench.totalReturn, 'Halten mit Dividenden höher');
+  assert.ok(b.stats.divIncome > 0);
+  near(b.equity[b.equity.length - 1] - a.equity[a.equity.length - 1], b.stats.divIncome, 1e-6, 'Dividenden landen im Kapital');
+  near(b.trades.reduce((x, t) => x + t.pnl, 0) - a.trades.reduce((x, t) => x + t.pnl, 0), b.stats.divIncome, 1e-6, 'und im Trade-Ergebnis');
+});
+
+test('Echte Zinsen: Tageszins statt festem r für das Bargeld', () => {
+  const data = E.demoData({ years: 2, seed: 4 });
+  const csv = 'date,r\n' + E.fmtDate(data.dates[0]) + ',0\n';
+  E.attachRates(data, csv);
+  assert.strictEqual(data.rate.length, data.dates.length);
+  const cfg = { legs: [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.2 }], r: 5, commission: 0, slippage: 0 };
+  const zero = E.backtest(data, { ...cfg, rData: true });
+  const fixed = E.backtest(data, { ...cfg, rData: false });
+  const noInt = E.backtest(data, { ...cfg, rData: false, cashInterest: false });
+  assert.ok(fixed.stats.final > zero.stats.final, '5 % Zins bringt mehr als 0 %');
+  assert.ok(zero.stats.ratesReal && !fixed.stats.ratesReal);
+  // mit 0 % Zins kein Zinsertrag auf Bargeld (Optionspreise ändern sich durch r, daher nur Richtung prüfen)
+  assert.ok(Math.abs(zero.stats.final - noInt.stats.final) < Math.abs(fixed.stats.final - noInt.stats.final));
+});
+
+test('Quartalszahlen: keine Position über einen Zahlentermin', () => {
+  const data = E.demoData({ years: 3, seed: 5 });
+  data.earn = data.close.map((_, i) => i % 63 === 40);
+  const cfg = { legs: [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }], dte: 30, pt: 0, sl: 0 };
+  const free = E.backtest(data, cfg);
+  const safe = E.backtest(data, { ...cfg, earnAvoid: true });
+  assert.ok(safe.stats.skippedEarn > 0 && free.stats.skippedEarn === 0);
+  const eDays = data.dates.filter((_, i) => data.earn[i]).map(E.fmtDate);
+  for (const t of safe.trades) for (const d of eDays) assert.ok(!(d > t.entry && d <= t.exit), `Trade ${t.entry}–${t.exit} über Termin ${d}`);
+  assert.ok(free.trades.some(t => eDays.some(d => d > t.entry && d <= t.exit)), 'ohne Filter gibt es Trades über Termine');
+});
+
+test('CSV mit Dividenden- und Quartalszahlen-Spalte', () => {
+  const d = E.parseCSV('date,close,iv,hv,div,earn\n2024-01-02,100,0.2,,,\n2024-01-03,101,,,0.5,\n2024-01-04,102,,,,1\n');
+  assert.deepStrictEqual(d.div, [0, 0.5, 0]);
+  assert.deepStrictEqual(d.earn, [false, false, true]);
+  const e = E.parseCSV('date,close\n2024-01-02,100\n2024-01-03,101\n2024-01-04,102\n');
+  assert.ok(!e.div && !e.earn);
+});

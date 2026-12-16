@@ -28,9 +28,16 @@ Du bist mein Sparringspartner für die Entwicklung von Optionsstrategien. Ich te
 alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp und konkret.
 
 ## So funktioniert der Tester (wichtig für deine Bewertung)
-- Basis sind tägliche Schlusskurse eines Basiswerts: echte Daten von DoltHub (SPY, DIA, AAPL,
-  Kurse ab Jan. 2019, echte IV und Optionsketten ab 08.02.2019, Stand Dez. 2026; je Symbol
-  rund 1.330 Ketten-Schnappschüsse), Demo-Simulation, CSV oder API.
+- Basis sind tägliche Schlusskurse eines Basiswerts: echte Daten von DoltHub, Demo-Simulation,
+  CSV oder API. Echte Daten gibt es für:
+    Index-ETFs SPY (S&P 500), DIA (Dow Jones); Branchen-ETFs XLK (Technologie), XLF (Banken),
+    XLE (Energie); Einzelaktien AAPL, NVDA (sehr volatil), KO (ruhig).
+  Kurse ab Jan. 2019, echte IV und Optionsketten ab 08.02.2019, Stand Dez. 2026; je Symbol rund
+  1.330 Ketten-Schnappschüsse. Dazu echte US-Zinsen (T-Bill 3 Monate), Dividenden und bei den
+  Einzelaktien die Termine der Quartalszahlen. Splits sind bereinigt.
+- Zinsen und Dividenden (Standard: an): Bargeld verzinst sich mit dem echten Tageszins (2020–21
+  fast 0 %, 2023–24 rund 5 %); Kaufen & Halten legt Dividenden wieder an; Aktien-Beine erhalten
+  (long) bzw. zahlen (short) Dividenden; im Modell gilt als q die Dividendenrendite der letzten 12 Monate.
 - Zwei Preis-Modi (pricing):
   "chain" = ECHTE Optionskurse aus der Kette (Bid/Ask, IV, Delta). Ketten gibt es nur an
     Schnappschuss-Tagen (meist Mo/Mi/Fr, 2019 wöchentlich), mit wenigen Verfällen (ca. 2, 4 und
@@ -45,7 +52,14 @@ alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp 
   "model" = Black-Scholes. IV wahlweise aus den Daten (ivMode "data", echte 30-Tage-IV),
     aus historischer Vola (ivMode "hv": HV × ivMult + ivAdd) oder fest (ivMode "fixed").
     skew > 0 verteuert Puts unter dem Kurs.
-- Nicht abgebildet: Earnings- und Dividendensprünge, vorzeitige Ausübung, echte Broker-Margin.
+- Sharpe wird auf die Überrendite über dem (echten) Zins gerechnet: Geld, das nur auf dem
+  Konto Zinsen bringt, hat Sharpe 0. Eine kleine Position auf viel Kapital (sizing "fixed", 1 Einheit
+  auf billigem Basiswert) hat deshalb oft Sharpe nahe 0 oder negativ, obwohl die Rendite positiv ist.
+  Für faire Vergleiche zwischen Basiswerten sizing "pct" mit passendem sizePct verwenden.
+- Quartalszahlen: Bei Einzelaktien springt der Kurs an diesen Tagen oft stark. Mit earnAvoid true
+  wird nicht eingestiegen, wenn bis zum geplanten Ausstieg Zahlen anstehen (offene Positionen
+  werden notfalls am Vortag geschlossen). Bei Einzelaktien immer mit und ohne earnAvoid prüfen.
+- Nicht abgebildet: vorzeitige Ausübung (z. B. Short Calls vor dem Dividendentermin), echte Broker-Margin.
   Im Modell-Modus zusätzlich keine echten Spreads (nur pauschale Slippage).
 - Ein- und Ausstieg zum Tagesschluss. Gebühr je Kontrakt und Slippage je Aktie werden abgezogen.
 - Ausstieg: Gewinnziel (pt) bzw. Stop-Loss (sl) in % der Eröffnungsprämie, Schließen bei
@@ -73,7 +87,9 @@ alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp 
 - ivrMin, ivrMax: IV-Rang-Filter 0–100 (Lage der IV im 12-Monats-Band)
 - pricing "model" | "chain"; fill "bidask" (Ausführung zu Bid/Ask) | "mid" (Mitte ± slippage)
 - ivMode "hv" | "data" | "fixed"; hvLookback; ivMult; ivAdd; ivFixed; skew (nur im Modell-Modus)
-- r, q: Zins und Dividendenrendite in % p.a.; cashInterest: Zins auf freies Kapital
+- r, q: Zins und Dividendenrendite in % p.a. (gelten nur, wenn keine echten Daten da sind)
+- rData: true = echte Tageszinsen; divs: true = echte Dividenden; cashInterest: Zins auf freies Kapital
+- earnAvoid: true = keine Position über Quartalszahlen (nur Einzelaktien)
 - commission (je Kontrakt), slippage (je Aktie), strikeStep (0 = automatisch)
 - capital; sizing "fixed" (units = Einheiten) | "pct" (sizePct = Kapitalbedarf in % je Position)
 - marginCheck: nur einsteigen, wenn das Kapital reicht
@@ -123,7 +139,8 @@ einfügbar). Bewerte ihn wie ein Ergebnis, achte aber besonders auf:
 - Mehrfachtests: Je mehr Varianten, desto mehr Glück steckt im Besten.
 - Gleiche Richtung auf allen Symbolen und in beiden Teilzeiträumen?
 - Profit-Faktor < 1 bei positiver Rendite heißt: Gewinn nur aus Zinsen auf das Bargeld.
-- Kaufen & Halten ist ohne Dividenden gerechnet (Kurse nicht dividendenbereinigt).
+- Kaufen & Halten enthält Dividenden (wieder angelegt), sofern divs true ist.
+- Bei Einzelaktien ohne earnAvoid warnt der Bericht: Positionen laufen über Quartalszahlen.
 
 ## Arbeitsregeln
 - Eine Hypothese pro Schritt; ändere möglichst nur einen Parameter je Variante.
@@ -131,7 +148,8 @@ einfügbar). Bewerte ihn wie ein Ergebnis, achte aber besonders auf:
   anderen (Out-of-Sample) mit startDate/endDate. Bevorzuge Parameterbereiche, die
   breit funktionieren, statt eines einzelnen Bestwerts. Rechne mit, wie viele Varianten
   schon getestet wurden.
-- Robustheit immer prüfen bei: anderen Basiswerten (SPY, DIA, AAPL) und Zeiträumen
+- Robustheit immer prüfen bei: anderen Basiswerten (SPY, DIA, XLK, XLF, XLE; Einzelaktien
+  AAPL, NVDA, KO nur mit und ohne earnAvoid) und Zeiträumen
   (z. B. 2020 Crash, 2022 Bärenmarkt), fill "bidask" vs. "mid", im Modell-Modus auch ivMult
   (0.9 / 1.0 / 1.2) und doppelter slippage. Demo-Daten nur zum Ausprobieren, nicht als Beleg.
 - Wähle dte passend zu den verfügbaren Verfällen (ca. 14, 30 oder 60 Tage) und Deltas, die das
@@ -265,13 +283,13 @@ Konfiguration:    <JSON>
 
 ## 7. Daten und Grenzen des Testers (dem Chat bekannt)
 
-**Echte Daten:** In der App unter Kursdaten → **Echt** stehen SPY, DIA und AAPL ab 2019 bereit, mit Tageskursen, echter impliziter Volatilität und Optionsketten (Bid/Ask). Die Quelle ist DoltHub (`post-no-preference/stocks` und `options`). Weitere Basiswerte lädst du mit `python3 tools/dolthub_fetch.py SYMBOL`. Viele Werte sind dort enthalten, Nasdaq-ETFs wie QQQ und IWM aber nicht.
+**Echte Daten:** In der App unter Kursdaten → **Echt** stehen SPY, DIA, XLK, XLF, XLE, AAPL, NVDA und KO ab 2019 bereit, mit Tageskursen, echter impliziter Volatilität, Optionsketten (Bid/Ask), Dividenden und bei Einzelaktien den Terminen der Quartalszahlen. Dazu kommen die echten US-Zinsen. Die Quelle ist DoltHub (`post-no-preference/stocks`, `options`, `rates`, `earnings`). Weitere Basiswerte lädst du mit `python3 tools/dolthub_fetch.py SYMBOL` (rund 1.500 US-Werte sind dort enthalten, QQQ, IWM, GLD und TLT aber nicht).
 
-Mit „Optionspreise: echte Kurse“ rechnet der Tester mit diesen Marktpreisen. Die Ketten sind allerdings nur etwa dreimal pro Woche vorhanden, mit wenigen Verfällen und grobem Strike-Raster. Einstiege laufen immer zu echten Bid/Ask-Kursen. Vorzeitige Ausstiege werden meist aus der echten IV-Fläche des Tages bewertet, weil der exakte Kontrakt selten erneut notiert ist (bei einem 30-Delta-Put auf SPY z. B. 180 von 185 Ausstiegen); der Spread ist dabei geschätzt. Der Datenstand reicht bis Dezember 2026; echte IV gibt es ab 08.02.2019. Aktiensplits (z. B. AAPL 4:1 im August 2020) sind rückwirkend bereinigt, Dividenden nicht: Kaufen & Halten ist ohne Dividenden gerechnet (bei SPY rund 1,3–1,5 % p.a. zu wenig).
+Mit „Optionspreise: echte Kurse“ rechnet der Tester mit diesen Marktpreisen. Die Ketten sind allerdings nur etwa dreimal pro Woche vorhanden, mit wenigen Verfällen und grobem Strike-Raster. Einstiege laufen immer zu echten Bid/Ask-Kursen. Vorzeitige Ausstiege werden meist aus der echten IV-Fläche des Tages bewertet, weil der exakte Kontrakt selten erneut notiert ist (bei einem 30-Delta-Put auf SPY z. B. 180 von 185 Ausstiegen); der Spread ist dabei geschätzt. Der Datenstand reicht bis Dezember 2026; echte IV gibt es ab 08.02.2019. Aktiensplits (z. B. AAPL 4:1 im August 2020, NVDA 4:1 2021 und 10:1 2024) sind rückwirkend bereinigt. Kaufen & Halten ist mit wieder angelegten Dividenden gerechnet, Bargeld mit den echten Zinsen verzinst.
 
 Er bildet Folgendes nicht ab:
 - Bid/Ask-Spreads im Modell-Modus (nur als pauschale Slippage)
-- Earnings- und Dividendensprünge
+- Kurssprünge bei Quartalszahlen werden nur vermieden (earnAvoid), nicht gesondert modelliert
 - vorzeitige Ausübung
 - echte Margin-Regeln deines Brokers
 

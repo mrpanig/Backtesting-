@@ -10,6 +10,7 @@
 
   const DAY_MS = 86400000;
   const YEAR_DAYS = 365;
+  const YEAR_MS = 365.25 * DAY_MS;
   const SQRT2PI = Math.sqrt(2 * Math.PI);
 
   // ---------- Mathematik ----------
@@ -162,7 +163,10 @@
     sizing: 'fixed', sizePct: 10, marginCheck: true,
     pricing: 'model', // 'model' = Black-Scholes, 'chain' = echte Optionskurse aus data.chain
     fill: 'bidask',   // bei echten Kursen: 'bidask' = zum Bid/Ask, 'mid' = zur Mitte ± Slippage
-    startDate: '', endDate: '', cashInterest: true
+    startDate: '', endDate: '', cashInterest: true,
+    rData: true,       // echte Tageszinsen aus data.rate (falls vorhanden) statt fester r
+    divs: true,        // Dividenden aus data.div: Kaufen & Halten mit Dividenden, Aktien-Beine erhalten/zahlen sie, Modell-q aus 12 Monaten
+    earnAvoid: false   // keine Position über Quartalszahlen halten (data.earn)
   };
 
   function legIV(cfg, sigmaAtm, S, K) {
@@ -212,7 +216,30 @@
         return hv[i] > 0 ? Math.max(0.01, hv[i] * cfg.ivMult + cfg.ivAdd / 100) : NaN;
       });
     }
-    const ctx = { cfg, dates, close, r, q, sig, snapAt: null };
+    // Zins je Tag (dezimal): echte Zinsen, falls vorhanden, sonst fester Wert
+    let lastR = r;
+    const rr = dates.map((_, i) => {
+      const v = cfg.rData && data.rate ? data.rate[i] : NaN;
+      if (v >= 0) lastR = v / 100;
+      return cfg.rData && data.rate ? lastR : r;
+    });
+    // Dividenden je Tag und Dividendenrendite (Summe der letzten 12 Monate / Kurs) für das Modell
+    const div = cfg.divs && data.div ? data.div.map(v => v > 0 ? v : 0) : null;
+    let qq;
+    if (div) {
+      qq = new Array(dates.length);
+      let lo = 0, sum = 0;
+      for (let i = 0; i < dates.length; i++) {
+        sum += div[i];
+        while (dates[lo] <= dates[i] - YEAR_MS) sum -= div[lo++];
+        qq[i] = sum / close[i];
+      }
+      // erstes Jahr: Dividenden der ersten 12 Monate verwenden
+      let k = 0; while (k < dates.length && dates[k] < dates[0] + YEAR_MS) k++;
+      for (let i = 0; i < k; i++) qq[i] = qq[Math.min(k, dates.length - 1)] * close[Math.min(k, dates.length - 1)] / close[i];
+    } else qq = dates.map(() => q);
+    const earn = data.earn || null;
+    const ctx = { cfg, dates, close, r, q, rr, qq, div, earn, sig, snapAt: null };
     if (cfg.pricing === 'chain') {
       if (!data.chain || !data.chain.length) throw new Error('Für echte Optionspreise werden Optionsketten benötigt (Datenquelle „DoltHub“).');
       ctx.snapAt = alignChain(dates, data.chain);
@@ -344,7 +371,8 @@
   // Beine für einen Einstieg am Tag i bestimmen und bewerten (je Einheit)
   function buildLegs(ctx, i) {
     if (ctx.snapAt) return buildLegsChain(ctx, i);
-    const { cfg, dates, close, r, q, sig } = ctx;
+    const { cfg, dates, close, sig } = ctx;
+    const r = ctx.rr[i], q = ctx.qq[i];
     const S = close[i], t = dates[i], sigma = sig[i];
     if (!(sigma > 0)) return null;
     let exp = t + cfg.dte * DAY_MS;
@@ -384,7 +412,8 @@
     const b = buildLegs(ctx, i);
     if (!b) throw new Error('Keine Volatilität verfügbar.');
     const { legs, S, T, sigma } = b;
-    const { cfg, r, q } = ctx;
+    const { cfg } = ctx;
+    const r = ctx.rr[i], q = ctx.qq[i];
     const Ks = legs.filter(L => L.K != null).map(L => L.K);
     const move = Math.max(0.1, 2.5 * sigma * Math.sqrt(T));
     const lo = Math.max(0, Math.min(S * (1 - move), ...Ks.map(k => k * 0.95)));
@@ -418,7 +447,8 @@
 
   function backtest(data, userCfg) {
     const ctx = makeContext(data, userCfg);
-    const { cfg, dates, close, r, q, sig } = ctx;
+    const { cfg, dates, close, rr, qq, div, sig } = ctx;
+    const earn = cfg.earnAvoid ? ctx.earn : null;
 
     const startMs = cfg.startDate ? Date.parse(cfg.startDate + 'T00:00:00Z') : -Infinity;
     const endMs = cfg.endDate ? Date.parse(cfg.endDate + 'T00:00:00Z') : Infinity;
@@ -446,6 +476,7 @@
     let totalFees = 0, skippedMargin = 0, skippedIvr = 0, maxMarginPct = 0, posDays = 0;
     const equity = [], bench = [], eqDates = [], trades = [], ivr = [];
     const S0 = close[i0];
+    let benchShares = cfg.capital / S0; // Kaufen & Halten, Dividenden werden zum Schlusskurs wieder angelegt
 
     // Bewertung zur Mitte: echte Kurse, wenn an diesem Tag ein Schnappschuss mit dem Strike existiert,
     // sonst Black-Scholes mit der zuletzt bekannten IV des Beins
@@ -461,9 +492,9 @@
           else {
             const sf = snap ? surfaceQuote(snap, S, L.kind, L.K, p.expiry, dates[i]) : null;
             if (sf) { L.ivLast = sf.iv; L.spread = sf.spread; L.src = 'surface'; }
-            L.last = bs(L.kind, S, L.K, T, r, q, L.ivLast || sigma).price;
+            L.last = bs(L.kind, S, L.K, T, rr[i], qq[i], L.ivLast || sigma).price;
           }
-        } else L.last = bs(L.kind, S, L.K, T, r, q, legIV(cfg, sigma, S, L.K)).price;
+        } else L.last = bs(L.kind, S, L.K, T, rr[i], qq[i], legIV(cfg, sigma, S, L.K)).price;
         v += L.side * L.qty * L.last * 100 * p.units;
       }
       return v;
@@ -476,9 +507,19 @@
     const sigmaFor = (i, p) => sig[i] > 0 ? sig[i] : p.iv;
     const yearsLeft = (p, t) => Math.max(0, (p.expiry - t) / DAY_MS / YEAR_DAYS);
 
+    // Nächster Quartalszahlen-Tag nach i (Index) oder Infinity
+    const nextEarn = new Array(dates.length).fill(Infinity);
+    if (earn) for (let i = dates.length - 2; i >= 0; i--) nextEarn[i] = earn[i + 1] ? i + 1 : nextEarn[i + 1];
+    let skippedEarn = 0, divIncome = 0;
+
     function tryOpen(i, equityNow, marginUsed) {
       const b = buildLegs(ctx, i);
       if (!b) return null;
+      if (earn && nextEarn[i] < Infinity) {
+        // geplanter Ausstieg spätestens am Verfall bzw. bei closeDte – liegen Quartalszahlen davor, nicht einsteigen
+        const plannedExit = b.exp - (cfg.closeDte > 0 ? cfg.closeDte * DAY_MS : 0);
+        if (dates[nextEarn[i]] <= Math.max(plannedExit, dates[i] + DAY_MS)) { skippedEarn++; return null; }
+      }
       const mpu = marginPerUnit(b.legs, b.S);
       let units = cfg.units;
       if (cfg.sizing === 'pct') {
@@ -518,7 +559,7 @@
       }
       cash += proceeds - fees;
       totalFees += fees;
-      const pnl = proceeds - fees - p.entryCost - p.entryFees;
+      const pnl = proceeds - fees - p.entryCost - p.entryFees + (p.divs || 0);
       const opts = p.legs.filter(L => L.kind !== 'S');
       let real = false;
       if (chain) real = expired || opts.every(L => L.src === 'quote') ? 'quote' : opts.every(L => L.src) ? 'surface' : false;
@@ -541,13 +582,24 @@
     for (let i = i0; i <= i1; i++) {
       const S = close[i], t = dates[i];
       const isLast = i === i1;
-      if (cfg.cashInterest && i > i0 && cash > 0) cash *= Math.exp(r * (t - dates[i - 1]) / DAY_MS / YEAR_DAYS);
+      if (cfg.cashInterest && i > i0 && cash > 0) cash *= Math.exp(rr[i - 1] * (t - dates[i - 1]) / DAY_MS / YEAR_DAYS);
+      // Dividende am Ex-Tag: Aktien-Beine von Positionen, die vor heute eröffnet wurden
+      if (div && div[i] > 0) {
+        for (const p of open) {
+          if (p.entryIdx >= i) continue;
+          let d = 0;
+          for (const L of p.legs) if (L.kind === 'S') d += L.side * L.qty * 100 * p.units * div[i];
+          if (d) { cash += d; p.divs = (p.divs || 0) + d; divIncome += d; }
+        }
+      }
+      const earnTomorrow = earn && i + 1 <= i1 && earn[i + 1];
 
       // Ausstiege prüfen
       for (let k = open.length - 1; k >= 0; k--) {
         const p = open[k];
         let reason = null;
         if (p.expiry <= t) reason = 'Verfall';
+        else if (earnTomorrow) reason = 'Quartalszahlen';
         else if (chain && !ctx.snapAt[i] && !isLast) continue; // echte Kurse: Ausstiege nur an Tagen mit Optionskette
         else {
           const pnl = mark(p, i, S, yearsLeft(p, t), sigmaFor(i, p)) - p.entryValue;
@@ -586,16 +638,20 @@
       if (eq > 0) maxMarginPct = Math.max(maxMarginPct, mUsed / eq);
       posDays += open.length;
       equity.push(eq);
-      bench.push(cfg.capital * S / S0);
+      if (div && div[i] > 0 && i > i0) benchShares += benchShares * div[i] / S;
+      bench.push(benchShares * S);
       eqDates.push(t);
     }
 
-    const stats = computeStats(cfg.capital, eqDates, equity, bench, trades, totalFees);
-    Object.assign(stats, { skippedMargin, skippedIvr, maxMarginPct, avgOpen: posDays / equity.length, chain, quotedExits, surfaceExits });
+    // risikoloser Tagesertrag für die Sharpe-Kennzahl (echter bzw. fester Zins)
+    const rf = eqDates.map((t, k) => k ? Math.exp(rr[i0 + k - 1] * (t - eqDates[k - 1]) / DAY_MS / YEAR_DAYS) - 1 : 0);
+    const stats = computeStats(cfg.capital, eqDates, equity, bench, trades, totalFees, rf);
+    Object.assign(stats, { skippedMargin, skippedIvr, skippedEarn, divIncome, benchDivs: !!div, ratesReal: !!(cfg.rData && data.rate), maxMarginPct, avgOpen: posDays / equity.length, chain, quotedExits, surfaceExits });
     return { cfg, dates: eqDates, equity, bench, trades, ivr, stats };
   }
 
-  function seriesStats(capital, dates, eq) {
+  // rf[i] = risikoloser Ertrag von Tag i-1 bis i (dezimal); Sharpe = Überrendite über diesem Zins
+  function seriesStats(capital, dates, eq, rf) {
     const final = eq[eq.length - 1];
     const days = (dates[dates.length - 1] - dates[0]) / DAY_MS;
     const totalReturn = final / capital - 1;
@@ -603,7 +659,7 @@
     let peak = -Infinity, maxDD = 0;
     for (const v of eq) { if (v > peak) peak = v; if (peak > 0) maxDD = Math.max(maxDD, (peak - v) / peak); }
     const rets = [];
-    for (let i = 1; i < eq.length; i++) if (eq[i - 1] > 0) rets.push(eq[i] / eq[i - 1] - 1);
+    for (let i = 1; i < eq.length; i++) if (eq[i - 1] > 0) rets.push(eq[i] / eq[i - 1] - 1 - (rf ? rf[i] : 0));
     const m = rets.reduce((a, b) => a + b, 0) / (rets.length || 1);
     const sd = Math.sqrt(rets.reduce((a, b) => a + (b - m) * (b - m), 0) / Math.max(1, rets.length - 1));
     const sharpe = sd > 0 ? m / sd * Math.sqrt(252) : NaN;
@@ -619,9 +675,9 @@
     return { final, totalReturn, cagr, maxDD, sharpe, calmar, years };
   }
 
-  function computeStats(capital, dates, eq, bench, trades, fees) {
-    const s = seriesStats(capital, dates, eq);
-    const b = seriesStats(capital, dates, bench);
+  function computeStats(capital, dates, eq, bench, trades, fees, rf) {
+    const s = seriesStats(capital, dates, eq, rf);
+    const b = seriesStats(capital, dates, bench, rf);
     const wins = trades.filter(t => t.pnl > 0), losses = trades.filter(t => t.pnl <= 0);
     const gw = wins.reduce((a, t) => a + t.pnl, 0), gl = -losses.reduce((a, t) => a + t.pnl, 0);
     let streak = 0, maxStreak = 0;
@@ -675,6 +731,8 @@
     let di = find(['date', 'datum', 'time', 'timestamp', 'day']);
     let ci = find(['adj close', 'adj_close', 'adjclose', 'adjusted close', 'close', 'schluss', 'schlusskurs', 'zuletzt', 'price', 'kurs']);
     const vi = find(['iv', 'implied volatility', 'impl. vola', 'iv_current']);
+    const dvi = find(['div', 'dividend', 'dividende', 'dividends']);
+    const ei = find(['earn', 'earnings', 'quartalszahlen']);
     if (di < 0) di = 0;
     if (ci < 0) ci = cols.length > 4 ? 4 : cols.length - 1;
     const rows = [];
@@ -684,18 +742,32 @@
       const c = parseNum(p[ci] || '', decComma);
       let v = vi >= 0 ? parseNum(p[vi] || '', decComma) : NaN;
       if (v > 3) v /= 100; // Prozentangabe
-      if (isFinite(t) && c > 0) rows.push([t, c, v > 0 ? v : NaN]);
+      const dv = dvi >= 0 ? parseNum(p[dvi] || '', decComma) : NaN;
+      const er = ei >= 0 && /^\s*(1|true|x|ja)\s*$/i.test(p[ei] || '');
+      if (isFinite(t) && c > 0) rows.push([t, c, v > 0 ? v : NaN, dv > 0 ? dv : 0, er]);
     }
     if (rows.length < 3) throw new Error('Keine gültigen Datum/Kurs-Zeilen gefunden.');
     rows.sort((a, b) => a[0] - b[0]);
-    const dates = [], close = [], iv = [];
-    for (const [t, c, v] of rows) {
-      if (dates.length && dates[dates.length - 1] === t) { close[close.length - 1] = c; iv[iv.length - 1] = v; continue; }
-      dates.push(t); close.push(c); iv.push(v);
+    const dates = [], close = [], iv = [], div = [], earn = [];
+    for (const [t, c, v, dv, er] of rows) {
+      if (dates.length && dates[dates.length - 1] === t) { close[close.length - 1] = c; iv[iv.length - 1] = v; div[div.length - 1] = dv; earn[earn.length - 1] = er; continue; }
+      dates.push(t); close.push(c); iv.push(v); div.push(dv); earn.push(er);
     }
     const out = { dates, close };
     if (iv.some(v => v > 0)) out.iv = iv;
+    if (dvi >= 0 && div.some(v => v > 0)) out.div = div;
+    if (ei >= 0 && earn.some(Boolean)) out.earn = earn;
     return out;
+  }
+
+  // Zinsreihe (CSV mit date,r in % p.a.) den Handelstagen von data zuordnen: data.rate[i] = letzter bekannter Zins
+  function attachRates(data, text) {
+    const rows = text.replace(/\r/g, '').split('\n').slice(1).map(l => l.split(','))
+      .map(([d, v]) => [parseDate(d || ''), parseFloat(v)]).filter(([t, v]) => isFinite(t) && isFinite(v)).sort((a, b) => a[0] - b[0]);
+    if (!rows.length) return data;
+    let k = -1;
+    data.rate = data.dates.map(t => { while (k + 1 < rows.length && rows[k + 1][0] <= t) k++; return k >= 0 ? rows[k][1] : rows[0][1]; });
+    return data;
   }
 
   // ---------- Strategie-Vorlagen (gemeinsam für App und tools/bt.js) ----------
@@ -718,7 +790,7 @@
     return legs.map(L => (L.side > 0 ? '+' : '−') + (L.qty > 1 ? L.qty : '') + (L.kind === 'S' ? 'Aktie' : L.kind)).join(' ');
   }
 
-  const api = { bs, normCdf, normInv, strikeForDelta, rollingHV, autoStrikeStep, backtest, preview, marginPerUnit, payoffAt, demoData, parseCSV, parseDate, fmtDate, DEFAULTS, DAY_MS, PRESETS, describeLegs };
+  const api = { bs, normCdf, normInv, strikeForDelta, rollingHV, autoStrikeStep, backtest, preview, marginPerUnit, payoffAt, demoData, parseCSV, attachRates, parseDate, fmtDate, DEFAULTS, DAY_MS, PRESETS, describeLegs };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.OptEngine = api;
 })(typeof window !== 'undefined' ? window : this);
