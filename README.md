@@ -37,7 +37,28 @@ node tools/bt.js --sym DIA einstellung.json # Einzellauf   → OPTBT-ERGEBNIS (w
 ```
 In Claude Code reicht es, „Testauftrag:“ und den JSON-Block einzufügen (siehe `CLAUDE.md`).
 
-### Tests
+### Tests und Diagnose
 ```
 node --test tests/*.test.js
+node tools/diag.js KO XLF        # Bull-Put-Spread: erste 20 Trades mit Bid/Ask, Strike-Abstände
+node tools/diag2.js KO XLF       # erreichte Breiten, Ausstiegsarten, Ausreißer
+node tools/regression.js         # Regressionstest Bull-Put-Spread (KO, XLF, Daten bis 2024)
 ```
+Daten nur bis zu einem Stichtag splitbereinigt laden (z. B. XLE ohne den Split vom Dezember 2025):
+`python3 tools/dolthub_fetch.py XLE --to 2024-12-31 --splits-bis 2024-12-31 --suffix=-U` → `XLE-U`.
+
+## Änderungsprotokoll
+
+### 2026-12-16 – Spreads realistisch begrenzt
+- **Grenzen je Position:** Der Optionsteil wird nie besser oder schlechter bewertet als sein bestes bzw. schlechtestes Verfallsergebnis (`optBounds`). Ein Put-Spread kostet beim Schließen höchstens die Breite, auch wenn Bid/Ask oder die IV-Fläche mehr ergäben. Vorher waren Verluste größer als die Breite möglich (KO 7, XLF 8, XLE 6 Trades im Test 2019–2022).
+- **Keine unmöglichen Einstiege:** Kreditspreads, die zu Bid/Ask nur mit Lastschrift gingen, und Kurse außerhalb der Grenzen werden übersprungen („Kurs ungültig“).
+- **Kapitalbedarf = echter max. Verlust:** zu Ausführungspreisen plus Gebühren für Ein- und Ausstieg (vorher zur Mitte, ohne Gebühren). Bei Kapital ≤ 0 keine neuen Einstiege, Drawdown höchstens 100 % (vorher bis 118 %).
+- **Neue Einstellungen:** `widthTol` (Breite muss bis auf X Punkte stimmen; -1 = beliebig wie bisher, 0 = exakt) und `maxLossPerTrade` (max. Verlust je Trade in $; 0 = aus).
+- **Neue Kennzahlen:** Ø Prämie zu Ausführungspreisen, Ø Gebühren je Trade, übersprungene Einstiege nach Grund, Ausstiege getrennt nach exakt / Verfall / IV-Fläche / Modell. Trades enthalten `fillPremium`, `fees`, `maxLoss`.
+- **Daten:** `dolthub_fetch.py` kann Splits nur bis zu einem Datum bereinigen (`--splits-bis`) und unter anderem Namen speichern (`--suffix`); neuer Datensatz XLE-U (bis 2024, ohne Split 2025). `rates.csv` wird ergänzt statt überschrieben; vorhandene Zwischenspeicher anderer Symbolgruppen werden mitgenutzt.
+- **Werkzeuge:** `tools/diag.js`, `tools/diag2.js`, `tools/regression.js`.
+- Regressionstest (KO, XLF, 08.02.2019–31.12.2022, Daten bis 2024, Breite exakt, max. Verlust 110 $): kein Trade verliert mehr als seinen max. Verlust; max. Drawdown 6–62 % statt 100–118 %.
+
+### Frühere Stände
+- **PR #2:** echte US-Zinsen, Dividenden (inkl. Kaufen & Halten), Filter Quartalszahlen, Daten für XLK, XLF, XLE, NVDA, KO; Sharpe auf Überrendite.
+- **PR #1:** Optionen-Backtester als iPhone-App mit echten DoltHub-Daten (SPY, DIA, AAPL), Strategie-Chat-Anleitung, Testaufträge per `tools/bt.js`.

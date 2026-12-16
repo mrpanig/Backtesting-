@@ -47,7 +47,13 @@ alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp 
     Kontrakt meist nicht mehr notiert (Strikes/Verfälle wechseln zwischen Schnappschüssen);
     dann wird er aus der echten IV-Fläche desselben Tages bewertet, Spread vom nächsten
     notierten Kontrakt geschätzt. Das Ergebnis zeigt, wie viele Ausstiege „exakt notiert“,
-    „aus der IV-Fläche“ oder „per Modell“ (*) bewertet wurden.
+    „bei Verfall“, „aus der IV-Fläche“ oder „per Modell“ (*) bewertet wurden.
+    Schutz gegen unmögliche Werte: Ein Optionsteil wird nie besser oder schlechter bewertet als
+    sein bestes bzw. schlechtestes Verfallsergebnis (ein Put-Spread kostet beim Schließen höchstens
+    die Breite). Ein Kreditspread, der zu Bid/Ask nur mit Lastschrift ginge, und ungültige Kurse
+    werden nicht eröffnet (übersprungen: „Kurs ungültig“).
+    Gewinnziel und Stop-Loss werden zur Mitte gemessen, ausgeführt wird zu Bid/Ask plus Gebühren:
+    Bei schmalen Spreads (z. B. 1 Punkt) endet ein „Gewinnziel“ deshalb oft mit Verlust.
     Zwischen den Schnappschüssen wird per Black-Scholes mit der zuletzt gehandelten IV bewertet.
   "model" = Black-Scholes. IV wahlweise aus den Daten (ivMode "data", echte 30-Tage-IV),
     aus historischer Vola (ivMode "hv": HV × ivMult + ivAdd) oder fest (ivMode "fixed").
@@ -64,8 +70,14 @@ alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp 
 - Ein- und Ausstieg zum Tagesschluss. Gebühr je Kontrakt und Slippage je Aktie werden abgezogen.
 - Ausstieg: Gewinnziel (pt) bzw. Stop-Loss (sl) in % der Eröffnungsprämie, Schließen bei
   Restlaufzeit ≤ closeDte, sonst Verfall (Abrechnung zum inneren Wert).
-- Kapitalbedarf = maximaler Verlust bei Verfall. Short Puts gelten als voll gedeckt,
-  ungedeckte Calls mit 25 % Kursanstieg (mind. 10 % des Kurses) geschätzt.
+- Kapitalbedarf = echter maximaler Verlust: schlechtestes Verfallsergebnis zu den Ausführungs-
+  preisen (Bid/Ask bzw. Mitte ± Slippage) plus Gebühren für Ein- und Ausstieg. Beim Bull-Put-Spread
+  also Breite × 100 − Gutschrift + Gebühren. Short Puts gelten als voll gedeckt, ungedeckte Calls
+  mit 25 % Kursanstieg (mind. 10 % des Kurses) geschätzt. Bei Kapital ≤ 0 wird nicht mehr
+  eingestiegen; der Drawdown ist auf 100 % begrenzt.
+- Breiten-Beine (mode "width"): Das Strike-Raster ist grob (KO/XLF oft 1, auch 0,5/1,5/2,5).
+  Ohne widthTol nimmt der Tester den nächsten Strike – die erreichte Breite kann dann deutlich
+  abweichen. Mit widthTol 0 nur Einstiege mit exakt der gewünschten Breite.
 - Folgerung: Belastbar sind vor allem Tests mit pricing "chain" auf echten Daten. Im
   Modell-Modus hängen Ergebnisse stark von der IV-Annahme ab – dort Varianten untereinander
   vergleichen und die Empfindlichkeit gegenüber ivMult/ivAdd/skew prüfen.
@@ -93,6 +105,10 @@ alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp 
 - commission (je Kontrakt), slippage (je Aktie), strikeStep (0 = automatisch)
 - capital; sizing "fixed" (units = Einheiten) | "pct" (sizePct = Kapitalbedarf in % je Position)
 - marginCheck: nur einsteigen, wenn das Kapital reicht
+- widthTol: Breiten-Beine nur, wenn die erreichte Breite bis auf widthTol Punkte stimmt
+  (-1 = beliebig/nächster Strike, Standard; 0 = exakt; sonst übersprungen: „Breite“)
+- maxLossPerTrade: max. Verlust je Trade in $ (inkl. Bid/Ask und Gebühren, alle Einheiten);
+  0 = aus; sonst übersprungen: „max. Verlust“
 - startDate, endDate: "JJJJ-MM-TT" oder "" für alles
 Gib Einstellungen IMMER als einen einzigen ```json-Block aus, den ich komplett kopieren kann.
 Bei mehreren Varianten: pro Variante ein eigener Block mit Überschrift (A, B, C …).
@@ -102,6 +118,9 @@ Ich schicke Ergebnisse als Text, der mit „OPTBT-ERGEBNIS“ beginnt. Bewerte s
 1. Kurzurteil in einem Satz.
 2. Rendite gegen Risiko: Rendite p.a. vs. Max. Drawdown, Sharpe, Calmar, jeweils gegen Kaufen & Halten.
 3. Verteilung: Trefferquote vs. Ø Gewinn/Ø Verlust, schlechtester Trade, Verlustserie.
+   Ø Prämie (Ausführung) gegen Ø Gebühren: Fressen die Gebühren die Prämie auf?
+   Die Zeile „Übersprungene Einstiege“ zeigt, wie oft Filter (Kapital, IV-Rang, Quartalszahlen,
+   Breite, Kurs ungültig, max. Verlust, keine passenden Strikes) gegriffen haben.
    Warne ausdrücklich vor „viele kleine Gewinne, seltene große Verluste“.
 4. Stabilität: Jahresrenditen. Hängt das Ergebnis an einem einzigen Jahr?
 5. Plausibilität: Ist das Ergebnis ein Artefakt des Modells (IV-Annahme, fehlende Spreads,
@@ -285,7 +304,7 @@ Konfiguration:    <JSON>
 
 **Echte Daten:** In der App unter Kursdaten → **Echt** stehen SPY, DIA, XLK, XLF, XLE, AAPL, NVDA und KO ab 2019 bereit, mit Tageskursen, echter impliziter Volatilität, Optionsketten (Bid/Ask), Dividenden und bei Einzelaktien den Terminen der Quartalszahlen. Dazu kommen die echten US-Zinsen. Die Quelle ist DoltHub (`post-no-preference/stocks`, `options`, `rates`, `earnings`). Weitere Basiswerte lädst du mit `python3 tools/dolthub_fetch.py SYMBOL` (rund 1.500 US-Werte sind dort enthalten, QQQ, IWM, GLD und TLT aber nicht).
 
-Mit „Optionspreise: echte Kurse“ rechnet der Tester mit diesen Marktpreisen. Die Ketten sind allerdings nur etwa dreimal pro Woche vorhanden, mit wenigen Verfällen und grobem Strike-Raster. Einstiege laufen immer zu echten Bid/Ask-Kursen. Vorzeitige Ausstiege werden meist aus der echten IV-Fläche des Tages bewertet, weil der exakte Kontrakt selten erneut notiert ist (bei einem 30-Delta-Put auf SPY z. B. 180 von 185 Ausstiegen); der Spread ist dabei geschätzt. Der Datenstand reicht bis Dezember 2026; echte IV gibt es ab 08.02.2019. Aktiensplits (z. B. AAPL 4:1 im August 2020, NVDA 4:1 2021 und 10:1 2024) sind rückwirkend bereinigt. Kaufen & Halten ist mit wieder angelegten Dividenden gerechnet, Bargeld mit den echten Zinsen verzinst.
+Mit „Optionspreise: echte Kurse“ rechnet der Tester mit diesen Marktpreisen. Die Ketten sind allerdings nur etwa dreimal pro Woche vorhanden, mit wenigen Verfällen und grobem Strike-Raster. Einstiege laufen immer zu echten Bid/Ask-Kursen. Vorzeitige Ausstiege werden meist aus der echten IV-Fläche des Tages bewertet, weil der exakte Kontrakt selten erneut notiert ist (bei einem 30-Delta-Put auf SPY z. B. 180 von 185 Ausstiegen); der Spread ist dabei geschätzt. Der Datenstand reicht bis Dezember 2026; echte IV gibt es ab 08.02.2019. Aktiensplits (z. B. AAPL 4:1 im August 2020, NVDA 4:1 2021 und 10:1 2024, XLE und XLK 2:1 im Dezember 2025) sind rückwirkend bereinigt. Dadurch sind z. B. XLE-Kurse vor 2025 halbiert und die Strike-Abstände wirken feiner, als sie damals waren. Für Tests bis 2024 gibt es deshalb **XLE-U**: XLE bis 31.12.2024, ohne den späteren Split (erzeugt mit `python3 tools/dolthub_fetch.py XLE --to 2024-12-31 --splits-bis 2024-12-31 --suffix=-U`). Kaufen & Halten ist mit wieder angelegten Dividenden gerechnet, Bargeld mit den echten Zinsen verzinst.
 
 Er bildet Folgendes nicht ab:
 - Bid/Ask-Spreads im Modell-Modus (nur als pauschale Slippage)

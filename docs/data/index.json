@@ -48,6 +48,15 @@
   "source": "DoltHub post-no-preference/stocks + options"
  },
  {
+  "symbol": "XLE-U",
+  "from": "2019-01-02",
+  "to": "2024-12-31",
+  "days": 1508,
+  "snapshots": 829,
+  "source": "DoltHub post-no-preference/stocks + options",
+  "splits": "nur bis 2024-12-31 bereinigt"
+ },
+ {
   "symbol": "XLF",
   "from": "2019-01-02",
   "to": "2026-12-15",

@@ -5,6 +5,9 @@ Lädt Kurse, implizite Volatilität und Optionsketten von DoltHub
 und schreibt sie kompakt nach docs/data/ für den Optionen-Backtest.
 
 Aufruf:  python3 tools/dolthub_fetch.py SPY DIA AAPL [--from 2019-01-01] [--to 2026-12-31]
+         python3 tools/dolthub_fetch.py XLE --to 2024-12-31 --splits-bis 2024-12-31 --suffix=-U
+           (Splits nur bis zum Stichtag bereinigen, gespeichert als XLE-U – so stecken keine
+            späteren Splits in den Preisen; --splits-bis 1900-01-01 = gar nicht bereinigen)
 
 Die DoltHub-API ist nur bei Abfragen für einzelne Tage schnell (Zeiträume laufen
 in Timeouts, max. 1000 Zeilen je Abfrage). Deshalb wird Tag für Tag parallel geladen.
@@ -61,11 +64,22 @@ def cached(name, fn):
     return rows
 
 
+def group_cached(kind, syms, day, sql):
+    """Zwischenspeicher je Symbolgruppe; eine früher geladene Gruppe, die alle Symbole enthält, wird mitgenutzt."""
+    base = os.path.join(CACHE, kind)
+    if os.path.isdir(base):
+        for g in sorted(os.listdir(base)):
+            path = os.path.join(base, g, day + '.json')
+            if set(syms) <= set(g.split('-')) and os.path.exists(path):
+                with open(path) as f:
+                    return [r for r in json.load(f) if r['act_symbol'] in syms]
+    return cached(f"{kind}/{'-'.join(sorted(syms))}/{day}", lambda: query('stocks' if kind == 'px' else 'options', sql))
+
+
 def day_job(day, syms):
     ins = ','.join(f"'{s}'" for s in syms)
-    grp = '-'.join(sorted(syms))  # Zwischenspeicher je Symbolgruppe
-    prices = cached(f'px/{grp}/{day}', lambda: query('stocks', f"SELECT act_symbol, close FROM ohlcv WHERE date='{day}' AND act_symbol IN ({ins})"))
-    vols = cached(f'vol/{grp}/{day}', lambda: query('options', f"SELECT act_symbol, iv_current, hv_current FROM volatility_history WHERE date='{day}' AND act_symbol IN ({ins})"))
+    prices = group_cached('px', syms, day, f"SELECT act_symbol, close FROM ohlcv WHERE date='{day}' AND act_symbol IN ({ins})")
+    vols = group_cached('vol', syms, day, f"SELECT act_symbol, iv_current, hv_current FROM volatility_history WHERE date='{day}' AND act_symbol IN ({ins})")
     chains = {}
     need = [s for s in syms if any(v['act_symbol'] == s for v in vols)]
     missing = [s for s in need if not os.path.exists(os.path.join(CACHE, f'chain/{s}/{day}.json'))]
@@ -113,8 +127,16 @@ def write_rates(start, end):
     if not rows:
         print('Zinsen: keine Daten', file=sys.stderr)
         return
-    with open(os.path.join(OUT, 'rates.csv'), 'w') as f:
-        f.write('date,r\n' + '\n'.join(f'{d},{float(v):.2f}' for d, v in rows) + '\n')
+    path = os.path.join(OUT, 'rates.csv')
+    merged = {}
+    if os.path.exists(path):  # vorhandene Tage behalten (z. B. bei kürzerem Zeitraum)
+        for line in open(path).read().split('\n')[1:]:
+            if ',' in line:
+                d, v = line.split(',')
+                merged[d] = v
+    merged.update({d: f'{float(v):.2f}' for d, v in rows})
+    with open(path, 'w') as f:
+        f.write('date,r\n' + '\n'.join(f'{d},{merged[d]}' for d in sorted(merged)) + '\n')
     print(f'Zinsen: {len(rows)} Tage (US-T-Bill 3 Monate), {rows[0][0]} bis {rows[-1][0]}')
 
 
@@ -124,6 +146,9 @@ def main():
     ap.add_argument('--from', dest='start', default='2019-01-01')
     ap.add_argument('--to', dest='end', default=dt.date.today().isoformat())
     ap.add_argument('--workers', type=int, default=8)
+    ap.add_argument('--splits-bis', dest='splits_until', default=None,
+                    help='Splits nur bis zu diesem Datum bereinigen (JJJJ-MM-TT); später liegende bleiben unbereinigt')
+    ap.add_argument('--suffix', default='', help='Anhang an den Dateinamen, z. B. -U → XLE-U.csv')
     a = ap.parse_args()
     syms = [s.upper() for s in a.symbols]
 
@@ -143,13 +168,13 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     index_path = os.path.join(OUT, 'index.json')
     index = json.load(open(index_path)) if os.path.exists(index_path) else []
-    index = [e for e in index if e['symbol'] not in syms]
+    index = [e for e in index if e['symbol'] not in [s + a.suffix for s in syms]]
 
     for s in syms:
         rows, snaps = [], []
         splits = [(r['ex_date'], float(r['to_factor']), float(r['for_factor']))
                   for r in cached(f'split/{s}', lambda: query('stocks', f"SELECT ex_date, to_factor, for_factor FROM split WHERE act_symbol='{s}'"))
-                  if a.start <= r['ex_date'] <= a.end and float(r['for_factor']) > 0]
+                  if a.start <= r['ex_date'] <= min(a.end, a.splits_until or a.end) and float(r['for_factor']) > 0]
         for ex, to_f, for_f in splits:
             print(f'{s}: Split {to_f:g}:{for_f:g} am {ex} – Werte davor werden bereinigt')
         divs = query('stocks', f"SELECT ex_date, amount FROM dividend WHERE act_symbol='{s}' AND ex_date BETWEEN '{a.start}' AND '{a.end}'")
@@ -225,13 +250,17 @@ def main():
         if not rows:
             print(f'{s}: keine Kurse gefunden', file=sys.stderr)
             continue
-        with open(os.path.join(OUT, f'{s}.csv'), 'w') as f:
+        name = s + a.suffix
+        with open(os.path.join(OUT, f'{name}.csv'), 'w') as f:
             f.write('date,close,iv,hv,div,earn\n' + '\n'.join(rows) + '\n')
-        with open(os.path.join(OUT, f'{s}.chain.json'), 'w') as f:
+        with open(os.path.join(OUT, f'{name}.chain.json'), 'w') as f:
             f.write('[\n' + ',\n'.join(json.dumps(x, separators=(',', ':')) for x in snaps) + '\n]\n')
-        index.append({'symbol': s, 'from': rows[0][:10], 'to': rows[-1][:10], 'days': len(rows),
-                      'snapshots': len(snaps), 'source': 'DoltHub post-no-preference/stocks + options'})
-        print(f'{s}: {len(rows)} Kurstage, {len(snaps)} Ketten-Schnappschüsse')
+        entry = {'symbol': name, 'from': rows[0][:10], 'to': rows[-1][:10], 'days': len(rows),
+                 'snapshots': len(snaps), 'source': 'DoltHub post-no-preference/stocks + options'}
+        if a.splits_until:
+            entry['splits'] = f'nur bis {a.splits_until} bereinigt'
+        index.append(entry)
+        print(f'{name}: {len(rows)} Kurstage, {len(snaps)} Ketten-Schnappschüsse')
 
     write_rates(a.start, a.end)
     index.sort(key=lambda e: e['symbol'])
