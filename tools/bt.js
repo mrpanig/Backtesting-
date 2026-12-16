@@ -93,6 +93,38 @@ function applyCfg(base, o) {
 function unknownKeys(o) {
   return Object.keys(o).filter(k => !(k in APP_BASIS) && !['format', 'legs', 'preset'].includes(k));
 }
+// Unbekannte Felder führen zum Abbruch statt still ignoriert zu werden (Tippfehler würden sonst Standardwerte rechnen).
+const AUFTRAG_KEYS = ['format', 'titel', 'ziel', 'basis', 'symbole', 'varianten', 'zeitraeume', 'sortierung', 'top', 'mindestTrades'];
+const LEG_KEYS = ['kind', 'side', 'qty', 'mode', 'value', 'ref'];
+function checkLegs(legs, where) {
+  if (!Array.isArray(legs)) return;
+  legs.forEach((L, i) => {
+    const u = Object.keys(L || {}).filter(k => !LEG_KEYS.includes(k));
+    if (u.length) fail(`Unbekannte Felder in ${where} Bein ${i + 1}: ${u.join(', ')}. Erlaubt: ${LEG_KEYS.join(', ')}.`);
+  });
+}
+function checkCfgKeys(o, where) {
+  const u = unknownKeys(o);
+  if (u.length) fail(`Unbekannte Felder in ${where}: ${u.join(', ')}. Bitte Schreibweise prüfen oder Feld entfernen (siehe CHAT-ANLEITUNG.md).`);
+  checkLegs(o.legs, where);
+}
+function checkAuftrag(o) {
+  const top = Object.keys(o).filter(k => !AUFTRAG_KEYS.includes(k));
+  if (top.length) fail(`Unbekannte Felder im Testauftrag: ${top.join(', ')}. Erlaubt: ${AUFTRAG_KEYS.join(', ')}.`);
+  checkCfgKeys(o.basis || {}, '"basis"');
+  for (const [k, v] of Object.entries(o.varianten || {})) {
+    const m = k.match(/^bein(\d+)\.(\w+)$/i) || k.match(/^legs\[(\d+)\]\.(\w+)$/);
+    if (m) { if (!LEG_KEYS.includes(m[2])) fail(`Variante "${k}": unbekanntes Bein-Feld "${m[2]}". Erlaubt: ${LEG_KEYS.join(', ')}.`); continue; }
+    if (k === 'legs') { (Array.isArray(v) ? v : [v]).forEach((L, j) => checkLegs(L, `Variante "legs" Wert ${j + 1}`)); continue; }
+    if (k === 'preset') continue;
+    if (!(k in APP_BASIS)) fail(`Variante "${k}": unbekanntes Einstellungsfeld. Bitte Schreibweise prüfen (siehe CHAT-ANLEITUNG.md).`);
+  }
+  (Array.isArray(o.zeitraeume) ? o.zeitraeume : []).forEach((z, i) => {
+    const u = Object.keys(z || {}).filter(k => !['von', 'bis'].includes(k));
+    if (u.length) fail(`Unbekannte Felder in "zeitraeume" Eintrag ${i + 1}: ${u.join(', ')}. Erlaubt: von, bis.`);
+  });
+  if (o.sortierung != null && !METRICS[o.sortierung]) fail(`"sortierung" unbekannt: ${JSON.stringify(o.sortierung)}. Erlaubt: ${Object.keys(METRICS).join(', ')}.`);
+}
 // Variantenpfade: "dte", "sl", "bein1.value" (1-basiert), auch "legs[0].value" (0-basiert)
 function setPath(cfg, key, v) {
   let m = key.match(/^bein(\d+)\.(\w+)$/i) || null, idx;
@@ -179,8 +211,8 @@ function exBestYear(years) {
 function auftrag(o) {
   const lines = [];
   const out = (s = '') => lines.push(s);
+  checkAuftrag(o);
   const basisIn = o.basis || {};
-  const unk = unknownKeys(basisIn);
   const basis = applyCfg(APP_BASIS, basisIn);
   const symbols = (Array.isArray(o.symbole) && o.symbole.length ? o.symbole : ['SPY']).map(s => String(s).toUpperCase());
   const metric = METRICS[o.sortierung] ? o.sortierung : 'sharpe';
@@ -220,7 +252,6 @@ function auftrag(o) {
   out(`Strategie-Basis: ${(E.PRESETS[basis.preset] || { name: 'Eigene' }).name} (${E.describeLegs(basis.legs)}), Preise: ${basis.pricing === 'chain' ? 'echte Ketten, Ausführung ' + basis.fill : 'Modell, IV ' + basis.ivMode}` +
     `; Zinsen ${basis.rData ? 'echt' : 'fest ' + basis.r + ' %'}; Kaufen & Halten ${basis.divs ? 'mit' : 'ohne'} Dividenden${basis.earnAvoid ? '; keine Position über Quartalszahlen' : ''}`);
   out(`Getestet: ${combos.length} Varianten × ${symbols.length} Symbol(e) = ${runsMain} Läufe. Sortiert nach ${METRICS[metric]} (Mittel über die Symbole). Varianten mit < ${minTrades} Trades auf einem Symbol werden nicht gerankt.`);
-  if (unk.length) out('Unbekannte Felder in "basis" (ignoriert): ' + unk.join(', '));
   if (d0 && !d0.chain && basis.pricing === 'chain') out('Achtung: keine Optionsketten vorhanden.');
   out();
 
@@ -319,9 +350,9 @@ function main() {
   let text;
   if (o.format === 'optbt-auftrag-1' || o.basis || o.varianten) text = auftrag(o);
   else {
+    checkCfgKeys(o, 'den Einstellungen');
     const cfg = applyCfg(APP_BASIS, o);
-    const unk = unknownKeys(o);
-    text = resultText(run(sym, cfg), cfg) + (unk.length ? '\nUnbekannte Felder (ignoriert): ' + unk.join(', ') : '');
+    text = resultText(run(sym, cfg), cfg);
   }
   console.log(text);
   if (outFile) fs.writeFileSync(outFile, text + '\n');

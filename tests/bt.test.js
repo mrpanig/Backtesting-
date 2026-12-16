@@ -48,3 +48,29 @@ test('AAPL-Daten sind split-bereinigt', { skip: !haveData }, () => {
   const d = E.parseCSV(fs.readFileSync(path.join(__dirname, '..', 'docs', 'data', 'AAPL.csv'), 'utf8'));
   for (let i = 1; i < d.close.length; i++) assert.ok(d.close[i] / d.close[i - 1] > 0.7, 'Kurssprung am ' + E.fmtDate(d.dates[i]));
 });
+
+test('Unbekannte Felder führen zum Abbruch', () => {
+  const { spawnSync } = require('child_process');
+  const bt = path.join(__dirname, '..', 'tools', 'bt.js');
+  const runBT = o => spawnSync(process.execPath, [bt, JSON.stringify(o)], { encoding: 'utf8' });
+  const A = x => ({ format: 'optbt-auftrag-1', basis: { preset: 'csp' }, symbole: ['SPY'], ...x });
+  const faelle = [
+    [A({ basis: { preset: 'csp', maxLossPerTrad: 110 } }), /Unbekannte Felder in "basis": maxLossPerTrad/],
+    [A({ zeitraum: [] }), /Unbekannte Felder im Testauftrag: zeitraum/],
+    [A({ varianten: { dtee: [30] } }), /Variante "dtee": unbekanntes Einstellungsfeld/],
+    [A({ varianten: { 'bein1.vaule': [0.2] } }), /Variante "bein1.vaule": unbekanntes Bein-Feld/],
+    [A({ basis: { legs: [{ kind: 'P', side: -1, mode: 'delta', value: 0.2, delta: 0.3 }] } }), /Bein 1: delta/],
+    [A({ zeitraeume: [{ von: '', bis: '', ende: '' }] }), /"zeitraeume" Eintrag 1: ende/],
+    [A({ sortierung: 'sharp' }), /"sortierung" unbekannt/],
+    [{ format: 'optbt-1', dtee: 30 }, /Unbekannte Felder in den Einstellungen: dtee/]
+  ];
+  for (const [o, re] of faelle) {
+    const r = runBT(o);
+    assert.strictEqual(r.status, 1, JSON.stringify(o));
+    assert.match(r.stderr, /^Fehler: /);
+    assert.match(r.stderr, re);
+    assert.strictEqual(r.stdout, '');
+  }
+  // Neue Felder aus der Engine sind bekannt
+  assert.ok('widthTol' in BT.APP_BASIS && 'maxLossPerTrade' in BT.APP_BASIS);
+});

@@ -148,6 +148,8 @@ ein ganzes Raster von Varianten auf den echten Daten durch. Wenn ich nach einem
 - Standard der Basis: echte Ketten (pricing "chain", fill "bidask", ivMode "data"),
   Vorlage csp mit pt 50, sl 200, closeDte 21, dte 45, capital 100000, units 1, sizePct 20.
 - Ohne "zeitraeume" werden 2019–2021 und 2022–heute geprüft.
+- Nur bekannte Feldnamen verwenden: Unbekannte Felder (Tippfehler, nicht vorhandene Einstellungen,
+  falsche Bein-Felder, unbekannte "sortierung") lassen den Auftrag mit „Fehler:“ abbrechen.
 
 Claude Code antwortet mit einem Bericht, der mit „OPTBT-REPORT“ beginnt:
 Tabelle ALLER Varianten (je Symbol p.a. / max. DD / Sharpe / Trades), dann für die besten:
