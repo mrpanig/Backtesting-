@@ -166,7 +166,9 @@
     startDate: '', endDate: '', cashInterest: true,
     rData: true,       // echte Tageszinsen aus data.rate (falls vorhanden) statt fester r
     divs: true,        // Dividenden aus data.div: Kaufen & Halten mit Dividenden, Aktien-Beine erhalten/zahlen sie, Modell-q aus 12 Monaten
-    earnAvoid: false   // keine Position über Quartalszahlen halten (data.earn)
+    earnAvoid: false,  // keine Position über Quartalszahlen halten (data.earn)
+    widthTol: -1,      // Breiten-Beine: erreichte Breite muss bis auf widthTol Punkte stimmen (-1 = beliebig, nächster Strike)
+    maxLossPerTrade: 0 // max. Verlust je Trade in $ (Breite/Auszahlung zu Bid/Ask-Preisen + Gebühren); 0 = aus
   };
 
   function legIV(cfg, sigmaAtm, S, K) {
@@ -181,6 +183,20 @@
     for (const L of legs) v += L.side * L.qty * (L.kind === 'S' ? x - S : intrinsic(L.kind, x, L.K) - L.entry);
     return v * 100;
   }
+  // Wertgrenzen der Optionsbeine einer Position je Aktie: ihr Wert liegt immer zwischen der schlechtesten und
+  // der besten Auszahlung bei Verfall (z. B. Put-Spread: zwischen −Breite und 0). Gilt auch für amerikanische
+  // Optionen, weil das Long-Bein jederzeit ausgeübt werden kann. null = keine Optionsbeine.
+  function optBounds(legs) {
+    const opts = legs.filter(L => L.kind !== 'S' && L.K != null);
+    if (!opts.length) return null;
+    const Ks = opts.map(L => L.K);
+    const xs = [0, ...Ks, Math.max(...Ks) * 2 + 1];
+    const vals = xs.map(x => opts.reduce((a, L) => a + L.side * L.qty * intrinsic(L.kind, x, L.K), 0));
+    const slope = opts.reduce((a, L) => a + (L.kind === 'C' ? L.side * L.qty : 0), 0);
+    return { lo: slope < 0 ? -Infinity : Math.min(...vals), hi: slope > 0 ? Infinity : Math.max(...vals) };
+  }
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
   // Netto-Anzahl Calls + Aktien: < 0 heißt unbegrenztes Risiko nach oben
   function upsideNet(legs) { return legs.reduce((a, L) => a + (L.kind !== 'P' ? L.side * L.qty : 0), 0); }
 
@@ -482,7 +498,7 @@
     // sonst Black-Scholes mit der zuletzt bekannten IV des Beins
     function mark(p, i, S, T, sigma) {
       const snap = chain && T > 0 ? ctx.snapAt[i] : null;
-      let v = 0;
+      let v = 0, vs = 0;
       for (const L of p.legs) {
         if (L.kind === 'S') L.last = S;
         else if (chain) {
@@ -495,15 +511,18 @@
             L.last = bs(L.kind, S, L.K, T, rr[i], qq[i], L.ivLast || sigma).price;
           }
         } else L.last = bs(L.kind, S, L.K, T, rr[i], qq[i], legIV(cfg, sigma, S, L.K)).price;
-        v += L.side * L.qty * L.last * 100 * p.units;
+        if (L.kind === 'S') vs += L.side * L.qty * L.last * 100 * p.units;
+        else v += L.side * L.qty * L.last * 100 * p.units;
       }
-      return v;
+      // Einzeln bewertete Beine (eigene IV/Spanne je Bein) dürfen zusammen nicht außerhalb der möglichen Werte liegen
+      if (p.bounds) v = clamp(v, p.bounds.lo * 100 * p.units, p.bounds.hi * 100 * p.units);
+      return vs + v;
     }
     const openFill = (L) => bidask ? (L.side > 0 ? L.ask : L.bid) : Math.max(0, L.entry + L.side * cfg.slippage);
     const closeFill = (L) => bidask
       ? (L.q ? (L.side > 0 ? L.q.bid : L.q.ask) : Math.max(0, L.last - L.side * (L.spread || 0) / 2))
       : Math.max(0, L.last - L.side * cfg.slippage);
-    let quotedExits = 0, surfaceExits = 0;
+    let quotedExits = 0, surfaceExits = 0, expiredExits = 0;
     const sigmaFor = (i, p) => sig[i] > 0 ? sig[i] : p.iv;
     const yearsLeft = (p, t) => Math.max(0, (p.expiry - t) / DAY_MS / YEAR_DAYS);
 
@@ -512,28 +531,57 @@
     if (earn) for (let i = dates.length - 2; i >= 0; i--) nextEarn[i] = earn[i + 1] ? i + 1 : nextEarn[i + 1];
     let skippedEarn = 0, divIncome = 0;
 
+    let skippedWidth = 0, skippedQuote = 0, skippedMaxLoss = 0, skippedLegs = 0;
     function tryOpen(i, equityNow, marginUsed) {
+      if (equityNow <= 0) { skippedMargin++; return null; } // Kapital aufgebraucht: kein neuer Trade
       const b = buildLegs(ctx, i);
-      if (!b) return null;
+      if (!b) { if (!chain || ctx.snapAt[i]) skippedLegs++; return null; }
+      // Breiten-Beine: erreichte Breite muss zum Ziel passen
+      if (cfg.widthTol >= 0) {
+        for (let k = 0; k < cfg.legs.length; k++) {
+          const d = cfg.legs[k];
+          if (d.kind === 'S' || d.mode !== 'width') continue;
+          const ref = b.legs[(d.ref || 1) - 1];
+          if (Math.abs(Math.abs(b.legs[k].K - ref.K) - Math.abs(d.value)) > cfg.widthTol + 1e-9) { skippedWidth++; return null; }
+        }
+      }
       if (earn && nextEarn[i] < Infinity) {
         // geplanter Ausstieg spätestens am Verfall bzw. bei closeDte – liegen Quartalszahlen davor, nicht einsteigen
         const plannedExit = b.exp - (cfg.closeDte > 0 ? cfg.closeDte * DAY_MS : 0);
         if (dates[nextEarn[i]] <= Math.max(plannedExit, dates[i] + DAY_MS)) { skippedEarn++; return null; }
       }
-      const mpu = marginPerUnit(b.legs, b.S);
+      // Ausführungspreise je Einheit prüfen
+      const bounds = optBounds(b.legs);
+      let fillCost = 0, midCost = 0, feesPerUnit = 0;
+      const fillLegs = b.legs.map(L => {
+        if (L.kind === 'S') return L;
+        const fill = openFill(L);
+        fillCost += L.side * L.qty * fill; midCost += L.side * L.qty * L.entry;
+        feesPerUnit += Math.abs(L.qty) * cfg.commission;
+        return Object.assign({}, L, { entry: fill });
+      });
+      if (bounds) {
+        // Preis außerhalb der möglichen Werte (z. B. Credit-Spread nur gegen Zahlung) oder Credit zur Mitte, aber keiner zu Bid/Ask
+        if (fillCost < bounds.lo - 1e-9 || fillCost > bounds.hi + 1e-9 || (midCost < 0 && fillCost >= 0)) { skippedQuote++; return null; }
+      }
+      // Echter max. Verlust je Einheit: Auszahlung bei Verfall zu Ausführungspreisen + Gebühren für Öffnen und Schließen
+      const mpu = marginPerUnit(fillLegs, b.S) + 2 * feesPerUnit;
       let units = cfg.units;
       if (cfg.sizing === 'pct') {
         units = mpu > 0 ? Math.floor(equityNow * cfg.sizePct / 100 / mpu) : cfg.units;
         if (units < 1) { skippedMargin++; return null; }
       }
       const margin = mpu * units;
+      if (cfg.maxLossPerTrade > 0 && margin > cfg.maxLossPerTrade + 1e-9) { skippedMaxLoss++; return null; }
       if (cfg.marginCheck && marginUsed + margin > equityNow) { skippedMargin++; return null; }
-      const p = { legs: b.legs, entryIdx: i, expiry: b.exp, units, margin, S: b.S, iv: b.sigma };
-      let cost = 0, fees = 0, optPrem = 0;
+      const p = { legs: b.legs, entryIdx: i, expiry: b.exp, units, margin, S: b.S, iv: b.sigma, bounds };
+      let cost = 0, fees = 0, optPrem = 0, optFill = 0;
       for (const L of p.legs) {
         if (L.kind === 'S') cost += L.side * L.qty * L.entry * 100 * units;
         else {
-          cost += L.side * L.qty * openFill(L) * 100 * units;
+          const f = openFill(L);
+          cost += L.side * L.qty * f * 100 * units;
+          optFill += L.side * L.qty * f * 100 * units;
           optPrem += L.side * L.qty * L.entry * 100 * units;
           fees += Math.abs(L.qty) * units * cfg.commission;
         }
@@ -541,7 +589,8 @@
       p.entryValue = mark(p, i, b.S, b.T, b.sigma);
       p.entryCost = cost; p.entryFees = fees;
       p.basis = Math.abs(optPrem);
-      p.netPremium = -optPrem; // >0 = Einnahme (Credit), <0 = Ausgabe (Debit)
+      p.netPremium = -optPrem; // >0 = Einnahme (Credit), <0 = Ausgabe (Debit), zur Mitte
+      p.fillPremium = -optFill; // dasselbe zu Ausführungspreisen
       return p;
     }
 
@@ -549,14 +598,18 @@
       const S = close[i], t = dates[i];
       const expired = reason === 'Verfall';
       mark(p, i, S, expired ? 0 : yearsLeft(p, t), sigmaFor(i, p));
-      let proceeds = 0, fees = 0;
+      let proceeds = 0, optProceeds = 0, fees = 0;
       for (const L of p.legs) {
-        if (L.kind === 'S' || expired) proceeds += L.side * L.qty * L.last * 100 * p.units;
+        if (L.kind === 'S') proceeds += L.side * L.qty * L.last * 100 * p.units;
+        else if (expired) optProceeds += L.side * L.qty * L.last * 100 * p.units;
         else {
-          proceeds += L.side * L.qty * closeFill(L) * 100 * p.units;
+          optProceeds += L.side * L.qty * closeFill(L) * 100 * p.units;
           fees += Math.abs(L.qty) * p.units * cfg.commission;
         }
       }
+      // Schließen kostet nie mehr (bringt nie mehr), als die Position wert sein kann – z. B. Put-Spread höchstens die Breite
+      if (p.bounds) optProceeds = clamp(optProceeds, p.bounds.lo * 100 * p.units, p.bounds.hi * 100 * p.units);
+      proceeds += optProceeds;
       cash += proceeds - fees;
       totalFees += fees;
       const pnl = proceeds - fees - p.entryCost - p.entryFees + (p.divs || 0);
@@ -564,12 +617,13 @@
       let real = false;
       if (chain) real = expired || opts.every(L => L.src === 'quote') ? 'quote' : opts.every(L => L.src) ? 'surface' : false;
       if (real === 'quote') quotedExits++; else if (real === 'surface') surfaceExits++;
+      if (expired) expiredExits++;
       trades.push({
         entry: fmtDate(dates[p.entryIdx]), exit: fmtDate(t), expiry: fmtDate(p.expiry),
         days: Math.round((t - dates[p.entryIdx]) / DAY_MS),
         Sentry: p.S, Sexit: S, iv: p.iv, units: p.units, margin: p.margin,
         legs: p.legs.map(L => ({ kind: L.kind, side: L.side, qty: L.qty, K: L.K, entry: L.entry, exit: L.last })),
-        premium: p.netPremium, pnl, reason, real,
+        premium: p.netPremium, fillPremium: p.fillPremium, fees: p.entryFees + fees, maxLoss: p.margin, pnl, reason, real,
         ret: p.basis > 0 ? pnl / p.basis : NaN
       });
       if (cfg.waitDays > 0) {
@@ -646,6 +700,11 @@
     // risikoloser Tagesertrag für die Sharpe-Kennzahl (echter bzw. fester Zins)
     const rf = eqDates.map((t, k) => k ? Math.exp(rr[i0 + k - 1] * (t - eqDates[k - 1]) / DAY_MS / YEAR_DAYS) - 1 : 0);
     const stats = computeStats(cfg.capital, eqDates, equity, bench, trades, totalFees, rf);
+    Object.assign(stats, {
+      skippedWidth, skippedQuote, skippedMaxLoss, skippedLegs, expiredExits,
+      avgFillPremium: trades.length ? trades.reduce((a, t) => a + t.fillPremium, 0) / trades.length : NaN,
+      avgFees: trades.length ? trades.reduce((a, t) => a + t.fees, 0) / trades.length : NaN
+    });
     Object.assign(stats, { skippedMargin, skippedIvr, skippedEarn, divIncome, benchDivs: !!div, ratesReal: !!(cfg.rData && data.rate), maxMarginPct, avgOpen: posDays / equity.length, chain, quotedExits, surfaceExits });
     return { cfg, dates: eqDates, equity, bench, trades, ivr, stats };
   }
@@ -657,7 +716,7 @@
     const totalReturn = final / capital - 1;
     const cagr = final > 0 && days > 0 ? Math.pow(final / capital, 365.25 / days) - 1 : NaN;
     let peak = -Infinity, maxDD = 0;
-    for (const v of eq) { if (v > peak) peak = v; if (peak > 0) maxDD = Math.max(maxDD, (peak - v) / peak); }
+    for (const v of eq) { if (v > peak) peak = v; if (peak > 0) maxDD = Math.max(maxDD, Math.min(1, (peak - v) / peak)); } // max. 100 % (Totalverlust)
     const rets = [];
     for (let i = 1; i < eq.length; i++) if (eq[i - 1] > 0) rets.push(eq[i] / eq[i - 1] - 1 - (rf ? rf[i] : 0));
     const m = rets.reduce((a, b) => a + b, 0) / (rets.length || 1);
@@ -790,7 +849,17 @@
     return legs.map(L => (L.side > 0 ? '+' : '−') + (L.qty > 1 ? L.qty : '') + (L.kind === 'S' ? 'Aktie' : L.kind)).join(' ');
   }
 
-  const api = { bs, normCdf, normInv, strikeForDelta, rollingHV, autoStrikeStep, backtest, preview, marginPerUnit, payoffAt, demoData, parseCSV, attachRates, parseDate, fmtDate, DEFAULTS, DAY_MS, PRESETS, describeLegs };
+  // Übersprungene Einstiege nach Grund (Anzahl Tage), für Ergebnistexte in App und tools/bt.js
+  function skipReasons(s) {
+    return [['Kapital', s.skippedMargin], ['IV-Rang', s.skippedIvr], ['Quartalszahlen', s.skippedEarn], ['Breite', s.skippedWidth],
+      ['Kurs ungültig', s.skippedQuote], ['max. Verlust', s.skippedMaxLoss], ['keine passenden Strikes', s.skippedLegs]];
+  }
+  // Ausstiege nach Bewertung: exakt notiert, Verfall, IV-Fläche, Modell
+  function exitKinds(s) {
+    return { exakt: s.quotedExits - s.expiredExits, Verfall: s.expiredExits, 'IV-Fläche': s.surfaceExits, Modell: s.trades - s.quotedExits - s.surfaceExits };
+  }
+
+  const api = { skipReasons, exitKinds, bs, normCdf, normInv, strikeForDelta, rollingHV, autoStrikeStep, backtest, preview, marginPerUnit, optBounds, payoffAt, demoData, parseCSV, attachRates, parseDate, fmtDate, DEFAULTS, DAY_MS, PRESETS, describeLegs };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.OptEngine = api;
 })(typeof window !== 'undefined' ? window : this);

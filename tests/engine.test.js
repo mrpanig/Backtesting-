@@ -230,3 +230,66 @@ test('CSV mit Dividenden- und Quartalszahlen-Spalte', () => {
   const e = E.parseCSV('date,close\n2024-01-02,100\n2024-01-03,101\n2024-01-04,102\n');
   assert.ok(!e.div && !e.earn);
 });
+
+test('optBounds: Grenzen des Verfallswerts je Aktie', () => {
+  const bps = E.optBounds([{ kind: 'P', side: -1, qty: 1, K: 50 }, { kind: 'P', side: 1, qty: 1, K: 45 }]);
+  assert.deepStrictEqual([bps.lo, bps.hi], [-5, 0]);
+  const lc = E.optBounds([{ kind: 'C', side: 1, qty: 1, K: 100 }]);
+  assert.ok(lc.lo === 0 && lc.hi === Infinity);
+  const sc = E.optBounds([{ kind: 'C', side: -1, qty: 1, K: 100 }]);
+  assert.ok(sc.lo === -Infinity && sc.hi === 0);
+});
+
+// Kette mit sehr breitem Bid/Ask (±w) für Grenzfälle
+function wideChain(data, w) {
+  return fakeChain(data, 0.25).map(s => ({ ...s, e: s.e.map(([x, rows]) => [x, rows.map(r => {
+    const m = (r[1] + r[2]) / 2, p = (r[5] + r[6]) / 2;
+    return [r[0], Math.max(0, m - w), m + w, r[3], r[4], Math.max(0, p - w), p + w, r[7], r[8]];
+  })]) }));
+}
+const bpsLegs = (width) => [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }, { kind: 'P', side: 1, qty: 1, mode: 'width', value: width, ref: 1 }];
+
+test('Spread: Verlust nie größer als Breite + Gebühren, Kapital nie negativ, Drawdown ≤ 100 %', () => {
+  const data = E.demoData({ years: 4, seed: 8 });
+  data.chain = wideChain(data, 0.6);
+  const res = E.backtest(data, { legs: bpsLegs(-5), pricing: 'chain', fill: 'bidask', ivMode: 'fixed', ivFixed: 25, dte: 30, pt: 50, sl: 0, closeDte: 7,
+    capital: 1500, sizing: 'fixed', units: 1, commission: 1.05, cashInterest: false });
+  assert.ok(res.trades.length > 5);
+  for (const t of res.trades) {
+    const w = (t.legs[0].K - t.legs[1].K) * 100;
+    assert.ok(t.pnl >= -w - t.fees - 1e-6, `${t.entry}: ${t.pnl} < -${w}`);
+    assert.ok(t.pnl >= -t.maxLoss - 1e-6, `${t.entry}: über max. Verlust`);
+    assert.ok(t.fillPremium > 0, 'nur Einstiege mit Gutschrift');
+  }
+  assert.ok(Math.min(...res.equity) > -1e-6, 'Kapital nie negativ');
+  assert.ok(res.stats.maxDD <= 1);
+});
+
+test('Kein Kreditspread mit Lastschrift: ungültige Kurse werden übersprungen', () => {
+  const data = E.demoData({ years: 2, seed: 3 });
+  data.chain = wideChain(data, 3);
+  const res = E.backtest(data, { legs: bpsLegs(-5), pricing: 'chain', fill: 'bidask', ivMode: 'fixed', ivFixed: 25, dte: 30, pt: 0, sl: 0 });
+  assert.ok(res.stats.skippedQuote > 0);
+  assert.ok(res.trades.every(t => t.fillPremium > 0));
+});
+
+test('widthTol 0: nur exakt erreichte Breite; maxLossPerTrade begrenzt den Einstieg', () => {
+  const data = E.demoData({ years: 2, seed: 11 });
+  data.chain = fakeChain(data, 0.25);
+  const base = { pricing: 'chain', fill: 'bidask', ivMode: 'fixed', ivFixed: 25, dte: 30, pt: 0, sl: 0, commission: 1, sizing: 'fixed', units: 1 };
+  const odd = E.backtest(data, { ...base, legs: bpsLegs(-7), widthTol: 0 });
+  assert.strictEqual(odd.trades.length, 0, 'Breite 7 gibt es im 5er-Raster nicht');
+  assert.ok(odd.stats.skippedWidth > 0);
+  const any = E.backtest(data, { ...base, legs: bpsLegs(-7) });
+  assert.ok(any.trades.length > 0 && any.stats.skippedWidth === 0, 'ohne Toleranz nächster Strike');
+  const five = E.backtest(data, { ...base, legs: bpsLegs(-5), widthTol: 0 });
+  assert.ok(five.trades.length > 0 && five.trades.every(t => t.legs[0].K - t.legs[1].K === 5));
+  // max. Verlust = Breite × 100 − Gutschrift (Bid/Ask) + Gebühren für Ein- und Ausstieg
+  for (const t of five.trades) near(t.maxLoss, 500 - t.fillPremium + 4, 1e-6, t.entry);
+  const capped = E.backtest(data, { ...base, legs: bpsLegs(-5), widthTol: 0, maxLossPerTrade: 300 });
+  assert.strictEqual(capped.trades.length, 0);
+  assert.ok(capped.stats.skippedMaxLoss > 0);
+  const lim = Math.max(...five.trades.map(t => t.maxLoss)) - 1;
+  const some = E.backtest(data, { ...base, legs: bpsLegs(-5), widthTol: 0, maxLossPerTrade: lim });
+  assert.ok(some.trades.every(t => t.maxLoss <= lim) && some.stats.skippedMaxLoss > 0);
+});

@@ -185,6 +185,11 @@ h3.mini{font-size:15px;margin:8px 0 0}
       <label>IV-Rang max.<input id="ivrMax" inputmode="numeric" value="100"></label>
     </div>
     <label class="chk"><input type="checkbox" id="earnAvoid"> Keine Position über Quartalszahlen halten (nur Einzelaktien mit Terminen)</label>
+    <div class="row">
+      <label>Breite der Spreads<select id="widthTol"><option value="-1">beliebig (nächster Strike)</option><option value="0">exakt wie eingestellt</option><option value="0.5">± 0,5 Punkte</option><option value="1">± 1 Punkt</option><option value="2.5">± 2,5 Punkte</option><option value="5">± 5 Punkte</option></select></label>
+      <label>Max. Verlust je Trade $ (0 = aus)<input id="maxLossPerTrade" inputmode="decimal" value="0"></label>
+    </div>
+    <p class="note">Breite: Gibt es den Strike für ein Breiten-Bein nicht, wird sonst der nächste genommen. „Exakt“ überspringt solche Einstiege. Max. Verlust = schlechteste Auszahlung bei Verfall zu Bid/Ask-Preisen plus Gebühren für Öffnen und Schließen.</p>
     <p class="note">IV-Rang 0–100: Lage der heutigen IV zwischen Tief und Hoch der letzten 12 Monate (nur bei IV aus hist. Vola). Z. B. min. 50 = nur verkaufen, wenn Optionen relativ teuer sind.</p>
     <p class="note">0 = Regel aus. Gewinn/Verlust wird relativ zur bei Eröffnung gezahlten bzw. erhaltenen Prämie gemessen.</p>
   </div>

@@ -17,6 +17,7 @@ Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `
 - Mobile first (iPhone): Eingaben mindestens 16px Schrift (sonst zoomt iOS), Tippflächen mindestens 44px, `inputmode="decimal"` für Zahlen, Safe-Area-Abstände beibehalten.
 - Zahleneingaben akzeptieren Komma und Punkt (`num()` in `app.js`). Anzeige mit `de-DE`-Formatierung.
 - Werte aus CSV/API/Nutzereingaben nie ungeescaped in HTML einsetzen (`esc()` oder `textContent`).
+- Änderungen am Verhalten im **Änderungsprotokoll** in `README.md` festhalten.
 - Gespeicherte Einstellungen bleiben kompatibel: localStorage-Schlüssel `optbt.v1` und `optbt.data.v1` sowie bestehende Feld-IDs nicht umbenennen.
 
 ## Dateien
@@ -28,7 +29,8 @@ Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `
 | `docs/sw.js` | Offline-Cache. **Bei jeder Änderung an App-Dateien `CACHE` hochzählen** (`optbt-v1` → `optbt-v2` …), sonst sehen installierte iPhones alte Dateien. |
 | `docs/manifest.json`, `docs/icon-*.png` | PWA-Manifest und Icons. |
 | `docs/data/` | Echte Daten von DoltHub: `SYM.csv` (date, close, iv, hv, div = Dividende je Aktie am Ex-Tag, earn = 1 am ersten Handelstag nach Quartalszahlen), `SYM.chain.json` (Optionsketten), `rates.csv` (date, r = US-T-Bill 3 Monate in %), `index.json`. Splits sind bereinigt. |
-| `tools/dolthub_fetch.py` | Lädt/aktualisiert diese Daten (`python3 tools/dolthub_fetch.py SPY DIA AAPL`); braucht Netzzugang zu www.dolthub.com. |
+| `tools/dolthub_fetch.py` | Lädt/aktualisiert diese Daten (`python3 tools/dolthub_fetch.py SPY DIA AAPL`); braucht Netzzugang zu www.dolthub.com. `--splits-bis DATUM --suffix=-U` bereinigt Splits nur bis DATUM und speichert als `SYM-U` (z. B. `XLE-U` bis 2024). |
+| `tools/diag.js`, `tools/diag2.js`, `tools/regression.js` | Diagnose und Regressionstest des Bull-Put-Spreads (KO, XLF; nur Daten vor 2025-01-01). |
 | `tests/engine.test.js` | Tests der Engine (`node --test tests/*.test.js`). |
 | `tools/bt.js` | Kommandozeilen-Tester für Testaufträge (`optbt-auftrag-1` → OPTBT-REPORT) und Einzelläufe (`optbt-1` → OPTBT-ERGEBNIS wie in der App). |
 | `tests/bt.test.js` | Tests von `tools/bt.js` mit den echten Daten. |
@@ -42,6 +44,7 @@ Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `
 - Ablauf: Bis zu `maxPos` Positionen gleichzeitig, höchstens ein Einstieg pro Tag (`entryGap`, `entryWeekday`, IV-Rang-Filter `ivrMin`/`ivrMax`, Kapitalprüfung `marginCheck`, Größe `sizing`/`sizePct`). Die Position wird zum Schlusskurs eröffnet und geschlossen. Die IV kommt aus der rollierenden historischen Volatilität. Strikes werden auf das Strike-Raster gerundet. Bei Verfall wird zum inneren Wert abgerechnet, ohne Gebühren und Slippage.
 - Echte Kurse: `cfg.pricing = 'chain'` mit `data.chain` (Schnappschüsse `{d, e:[[Verfall, [[K, cBid, cAsk, cIV, cDelta, pBid, pAsk, pIV, pDelta]…]]…]}`), Zuordnung zum Handelstag in `alignChain`, Auswahl in `buildLegsChain`, Bewertung/Fills in `mark`/`openFill`/`closeFill` (`cfg.fill` = `bidask`|`mid`). `cfg.ivMode = 'data'` nutzt `data.iv` (vorwärts gefüllt).
 - Zinsen/Dividenden/Quartalszahlen: `attachRates(data, csvText)` setzt `data.rate` (in %); `parseCSV` liest optionale Spalten `div` und `earn` (`data.div`, `data.earn`). In `makeContext` werden daraus `rr[i]` (Zins dezimal, `cfg.rData`) und `qq[i]` (Dividendenrendite 12 Monate, `cfg.divs`) – überall statt festem `r`/`q` verwenden. `cfg.divs` legt beim Halten Dividenden wieder an und schreibt sie Aktien-Beinen gut (`p.divs`, `stats.divIncome`); `cfg.earnAvoid` verhindert Positionen über `data.earn` (`stats.skippedEarn`, Ausstiegsgrund „Quartalszahlen“).
+- Grenzen und Filter: `optBounds(legs)` liefert je Aktie den kleinsten/größten Verfallswert des Optionsteils; `mark` und `closePos` begrenzen Bewertung und Schließkosten darauf (`p.bounds`). `tryOpen` überspringt und zählt: `skippedWidth` (`cfg.widthTol`, -1 = aus), `skippedQuote` (Fill außerhalb der Grenzen oder Kreditspread mit Lastschrift), `skippedMaxLoss` (`cfg.maxLossPerTrade` in $), `skippedLegs`; Kapitalbedarf `p.margin` = `marginPerUnit` zu Fill-Preisen + Gebühren für Ein- und Ausstieg. Trades haben `fillPremium`, `fees`, `maxLoss`; Stats `avgFillPremium`, `avgFees`, `expiredExits`. `skipReasons(stats)` und `exitKinds(stats)` liefern die Texte für App und `tools/bt.js`.
 - Weitere Funktionen: `bs`, `strikeForDelta`, `rollingHV`, `demoData`, `parseCSV`, `normCdf`, `normInv`.
 
 ## Austauschformat mit dem Strategie-Chat

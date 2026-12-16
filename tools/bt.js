@@ -149,12 +149,13 @@ function resultText(res, cfg) {
     `Max. Drawdown: ${p1(s.maxDD)} (Halten: ${p1(b.maxDD)}) | Sharpe ${f2(s.sharpe)} (Halten ${f2(b.sharpe)}) | Calmar ${f2(s.calmar)}`,
     `Trades: ${s.trades} | Trefferquote ${p1(s.winRate)} | Ø Gewinn ${f2(s.avgWin)} | Ø Verlust ${f2(s.avgLoss)} | Profit-Faktor ${f2(s.profitFactor)}`,
     `Bester/schlechtester Trade: ${f2(s.bestTrade)} / ${f2(s.worstTrade)} | längste Verlustserie ${s.lossStreak} | Ø Haltedauer ${f2(s.avgDays)} Tage`,
-    `Max. Kapitalbedarf: ${p1(s.maxMarginPct)} des Kapitals | Ø offene Positionen ${f2(s.avgOpen)} | übersprungen: ${s.skippedMargin} (Kapital), ${s.skippedIvr} (IV-Rang), ${s.skippedEarn} (Quartalszahlen) | Gebühren ${f2(s.fees)}`,
+    `Max. Kapitalbedarf: ${p1(s.maxMarginPct)} des Kapitals | Ø offene Positionen ${f2(s.avgOpen)} | Gebühren ${f2(s.fees)} | Ø Prämie (Ausführung) ${f2(s.avgFillPremium)} | Ø Gebühren je Trade ${f2(s.avgFees)}`,
+    'Übersprungene Einstiege (Tage): ' + E.skipReasons(s).map(([k, v]) => `${k} ${v}`).join(', '),
     `Zinsen: ${s.ratesReal ? 'echte US-Zinsen (T-Bill 3 Monate)' : 'fest ' + c.r + ' %'} | Dividenden: ${s.benchDivs ? 'echt (Halten inkl. wieder angelegter Dividenden; Dividenden auf Aktien-Beine ' + f2(s.divIncome) + ')' : 'nicht berücksichtigt (Halten ohne Dividenden)'}`,
     'Ausstiegsgründe: ' + Object.entries(s.reasons).map(([k, v]) => `${k} ${v}`).join(', '),
     'Jahresrenditen (Strategie / Halten): ' + s.years.map(y => `${y.year}: ${p1(y.ret)} / ${p1(yb.get(y.year))}`).join('; '),
     c.pricing === 'chain'
-      ? `Hinweis: echte Optionskurse (DoltHub), Ausführung ${c.fill === 'bidask' ? 'zu Bid/Ask' : 'zur Mitte ± ' + c.slippage}. Einstiege zu echten Kursen; Ausstiege: ${s.quotedExits} exakt notiert bzw. Verfall, ${s.surfaceExits} aus der echten IV-Fläche des Tages (Spread geschätzt), ${res.modelExits} per Modell.`
+      ? `Hinweis: echte Optionskurse (DoltHub), Ausführung ${c.fill === 'bidask' ? 'zu Bid/Ask' : 'zur Mitte ± ' + c.slippage}. Einstiege zu echten Kursen; Ausstiege: ` + Object.entries(E.exitKinds(s)).map(([k, v]) => `${k} ${v}`).join(', ') + ' (IV-Fläche: Spread geschätzt).'
       : `Hinweis: Optionspreise modelliert (Black-Scholes, IV ${c.ivMode === 'hv' ? 'HV×' + c.ivMult + '+' + c.ivAdd + ' %' : c.ivMode === 'data' ? 'echte IV aus Daten' : 'fest ' + c.ivFixed + ' %'}, Skew ${c.skew}).`
   ].join('\n');
 }
@@ -252,6 +253,7 @@ function auftrag(o) {
     for (const x of t.res) {
       const exb = exBestYear(x.years);
       out(`${x.sym}: ${p1(x.cagr)} p.a. (Halten ${p1(x.bench.cagr)}), max. DD ${p1(x.maxDD)} (Halten ${p1(x.bench.maxDD)}), Sharpe ${f2(x.sharpe)}, Calmar ${f2(x.calmar)}, ${x.trades} Trades, Treffer ${p1(x.winRate)}, Profit-Faktor ${f2(x.pf)}, schlechtester Trade ${f2(x.worst)}, max. Kapitalbedarf ${p1(x.maxMarginPct)}`);
+      out(`  Ø Prämie (Ausführung) ${f2(x.r.stats.avgFillPremium)}, Ø Gebühren je Trade ${f2(x.r.stats.avgFees)} | übersprungen: ` + E.skipReasons(x.r.stats).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ') + ` | Ausstiege: ` + Object.entries(E.exitKinds(x.r.stats)).map(([k, v]) => `${k} ${v}`).join(', '));
       out(`  Jahre: ` + x.years.map(y => `${y.year} ${p1(y.ret)}`).join(', '));
       if (isFinite(exb) && exb <= 0 && x.total > 0) warn.push(`${x.sym}: Ohne das beste Jahr bleibt kein Gewinn (${p1(exb)}) – Ergebnis hängt an einem Jahr.`);
       if (x.trades && x.modelExits / x.trades > 0.2) warn.push(`${x.sym}: ${x.modelExits} von ${x.trades} Ausstiegen nur per Modell bewertet.`);
