@@ -591,7 +591,7 @@ def find_range(sym, dates):
     return ds[a], ds[hi]
 
 
-def run_symbol(sym, out, rates, bis, workers, nur_start=False):
+def run_symbol(sym, out, rates, bis, workers, nur_start=False, leer_neu=False):
     european = sym in EUROPEAN
     if european:
         # AV kennt den Index nicht als Tageskurs (TIME_SERIES_DAILY XSP ist ein anderes Papier):
@@ -619,6 +619,8 @@ def run_symbol(sym, out, rates, bis, workers, nur_start=False):
     ensure_lock(out)
     if not european:
         write_daily(out, sym, days, meta)
+    if leer_neu:
+        st['leer'] = []
     leer = set(st['leer'])
     todo = [x for x in days if st['start'] <= x['d'] <= st['ende']
             and x['d'] not in leer and not os.path.exists(day_path(out, sym, x['d']))]
@@ -630,6 +632,9 @@ def run_symbol(sym, out, rates, bis, workers, nur_start=False):
 
     def job(day):
         body = options_day(sym, day['d'], raw=True)
+        if not body:                       # Leerantworten sind manchmal vorübergehend: einmal nachfragen
+            time.sleep(5)
+            body = options_day(sym, day['d'], raw=True)
         if not body:
             return day['d'], None, 0, 0
         data, n, raw = pool.submit(process_raw, sym, day, body, european).result()
@@ -705,6 +710,7 @@ def main():
     ap.add_argument('--bis', default=dt.date.today().isoformat())
     ap.add_argument('--nur-start', action='store_true', help='nur Datenbereich ermitteln')
     ap.add_argument('--status', action='store_true')
+    ap.add_argument('--leer-neu', action='store_true', help='als leer gemerkte Tage erneut abfragen')
     a = ap.parse_args()
     if a.status:
         return status(a.out)
@@ -714,7 +720,7 @@ def main():
     rates = load_rates(a.out)
     for sym in a.symbols:
         try:
-            run_symbol(sym.upper(), a.out, rates, a.bis, a.workers, a.nur_start)
+            run_symbol(sym.upper(), a.out, rates, a.bis, a.workers, a.nur_start, a.leer_neu)
         except Exception as e:
             log(f'{sym}: Abbruch – {clean(e)}')
 
