@@ -47,7 +47,22 @@ node tools/regression.js         # Regressionstest Bull-Put-Spread (KO, XLF, Dat
 Daten nur bis zu einem Stichtag splitbereinigt laden (z. B. XLE ohne den Split vom Dezember 2025):
 `python3 tools/dolthub_fetch.py XLE --to 2024-12-31 --splits-bis 2024-12-31 --suffix=-U` → `XLE-U`.
 
+### Alpha-Vantage-Rohdaten (außerhalb von Git)
+```
+AV_KEY=… python3 tools/av_fetch.py SPY QQQ --rpm 70   # fortsetzbar, Log in av-data/log/fetch.log
+python3 tools/av_fetch.py --nur-start XSP              # nur Datenbereich ermitteln
+python3 tools/av_fetch.py --status                     # Tage und Speicher je Symbol
+node tools/av_load.js SPY 2020-03-16                   # Tag lesen; ab 2025 nur mit --holdout
+```
+Optionsketten je Handelstag (Verfälle ≤ 90 Tage, Strikes ±25 %), unbereinigte Tageskurse mit Split-Spalte,
+Dividenden, Quartalszahlen, 3-Monats-Zins. IV und Delta selbst berechnet (Bjerksund-Stensland 2002 aus der
+Bid/Ask-Mitte; XSP europäisch mit Black-76 auf den Forward aus der Put-Call-Parität); die Alpha-Vantage-Werte
+stehen nur als `av_iv`/`av_delta` daneben. Daten ab 2025-01-01 liegen getrennt in `av-data/holdout/`.
+
 ## Änderungsprotokoll
+
+### 2026-12-16 – Alpha-Vantage-Download
+- Neu: `tools/av_fetch.py` (Download, fortsetzbar, Holdout ab 2025 getrennt und schreibgeschützt) und `tools/av_load.js` (Lesen; Daten ab 2025-01-01 nur mit ausdrücklichem Schalter `{ holdout: true }` bzw. `--holdout`). App, Engine und `tools/bt.js` sind unverändert. `av-data/` steht in `.gitignore`.
 
 ### 2026-12-16 – Testaufträge streng geprüft
 - `tools/bt.js` bricht bei unbekannten Feldern mit „Fehler:“ ab, statt sie zu ignorieren: in `basis`, auf oberster Ebene des Auftrags, in Varianten-Schlüsseln (auch Bein-Felder wie `bein1.vaule`), in `zeitraeume` und bei unbekannter `sortierung`; ebenso bei Einzelläufen (`optbt-1`). Anlass: Raster 2 lief ohne `widthTol`/`maxLossPerTrade`, weil die Felder still verworfen wurden.
