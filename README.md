@@ -53,7 +53,10 @@ AV_KEY=… python3 tools/av_fetch.py SPY QQQ --rpm 70   # fortsetzbar, Log in av
 python3 tools/av_fetch.py --nur-start XSP              # nur Datenbereich ermitteln
 python3 tools/av_fetch.py --status                     # Tage und Speicher je Symbol
 node tools/av_load.js SPY 2020-03-16                   # Tag lesen; ab 2025 nur mit --holdout
+python3 tools/r2_sync.py hoch                          # av-data nach Cloudflare R2 sichern (nur Neues)
+python3 tools/r2_sync.py runter [--holdout]            # wiederherstellen; Holdout nur ausdrücklich
 ```
+R2-Zugang nur über Umgebungsvariablen `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`.
 Optionsketten je Handelstag (Verfälle ≤ 90 Tage, Strikes ±25 %), unbereinigte Tageskurse mit Split-Spalte,
 Dividenden, Quartalszahlen, 3-Monats-Zins. IV und Delta selbst berechnet (Bjerksund-Stensland 2002 aus der
 Bid/Ask-Mitte; XSP europäisch mit Black-76 auf den Forward aus der Put-Call-Parität); die Alpha-Vantage-Werte
@@ -62,7 +65,7 @@ stehen nur als `av_iv`/`av_delta` daneben. Daten ab 2025-01-01 liegen getrennt i
 ## Änderungsprotokoll
 
 ### 2026-12-16 – Alpha-Vantage-Download
-- Neu: `tools/av_fetch.py` (Download, fortsetzbar, Holdout ab 2025 getrennt und schreibgeschützt) und `tools/av_load.js` (Lesen; Daten ab 2025-01-01 nur mit ausdrücklichem Schalter `{ holdout: true }` bzw. `--holdout`). App, Engine und `tools/bt.js` sind unverändert. `av-data/` steht in `.gitignore`.
+- Neu: `tools/av_fetch.py` (Download, fortsetzbar, Holdout ab 2025 getrennt und schreibgeschützt) und `tools/av_load.js` (Lesen; Daten ab 2025-01-01 nur mit ausdrücklichem Schalter `{ holdout: true }` bzw. `--holdout`). App, Engine und `tools/bt.js` sind unverändert. `av-data/` steht in `.gitignore`. `tools/r2_sync.py` sichert `av-data/` in einem privaten Cloudflare-R2-Bucket (S3-Signatur ohne Fremdbibliothek, Jahres-Archive, nur Geändertes) und stellt es wieder her.
 
 ### 2026-12-16 – Testaufträge streng geprüft
 - `tools/bt.js` bricht bei unbekannten Feldern mit „Fehler:“ ab, statt sie zu ignorieren: in `basis`, auf oberster Ebene des Auftrags, in Varianten-Schlüsseln (auch Bein-Felder wie `bein1.vaule`), in `zeitraeume` und bei unbekannter `sortierung`; ebenso bei Einzelläufen (`optbt-1`). Anlass: Raster 2 lief ohne `widthTol`/`maxLossPerTrade`, weil die Felder still verworfen wurden.

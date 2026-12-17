@@ -30,7 +30,7 @@ Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `
 | `docs/manifest.json`, `docs/icon-*.png` | PWA-Manifest und Icons. |
 | `docs/data/` | Echte Daten von DoltHub: `SYM.csv` (date, close, iv, hv, div = Dividende je Aktie am Ex-Tag, earn = 1 am ersten Handelstag nach Quartalszahlen), `SYM.chain.json` (Optionsketten), `rates.csv` (date, r = US-T-Bill 3 Monate in %), `index.json`. Splits sind bereinigt. |
 | `tools/dolthub_fetch.py` | Lädt/aktualisiert diese Daten (`python3 tools/dolthub_fetch.py SPY DIA AAPL`); braucht Netzzugang zu www.dolthub.com. `--splits-bis DATUM --suffix=-U` bereinigt Splits nur bis DATUM und speichert als `SYM-U` (z. B. `XLE-U` bis 2024). |
-| `tools/av_fetch.py`, `tools/av_load.js` | Alpha-Vantage-Optionsdaten ab 2008 nach `av-data/` (nicht in Git; Schlüssel nur aus `AV_KEY`). Daten ab 2025-01-01 liegen in `av-data/holdout/` und dürfen nur mit ausdrücklichem Holdout-Schalter geladen werden. |
+| `tools/av_fetch.py`, `tools/av_load.js`, `tools/r2_sync.py` | Alpha-Vantage-Optionsdaten ab 2008 nach `av-data/` (nicht in Git; Schlüssel nur aus `AV_KEY`). Daten ab 2025-01-01 liegen in `av-data/holdout/` und dürfen nur mit ausdrücklichem Holdout-Schalter geladen werden. Dauerhafte Ablage: Cloudflare R2 (`r2_sync.py hoch|runter`, Zugang aus `R2_*`-Umgebungsvariablen). |
 | `tools/diag.js`, `tools/diag2.js`, `tools/regression.js` | Diagnose und Regressionstest des Bull-Put-Spreads (KO, XLF; nur Daten vor 2025-01-01). |
 | `tests/engine.test.js` | Tests der Engine (`node --test tests/*.test.js`). |
 | `tools/bt.js` | Kommandozeilen-Tester für Testaufträge (`optbt-auftrag-1` → OPTBT-REPORT) und Einzelläufe (`optbt-1` → OPTBT-ERGEBNIS wie in der App). Unbekannte Felder führen zum Abbruch. |
