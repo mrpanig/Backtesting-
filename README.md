@@ -56,7 +56,8 @@ node tools/av_load.js SPY 2020-03-16                   # Tag lesen; ab 2025 nur 
 python3 tools/r2_sync.py hoch                          # av-data nach Cloudflare R2 sichern (nur Neues)
 python3 tools/r2_sync.py runter [--holdout]            # wiederherstellen; Holdout nur ausdrücklich
 ```
-R2-Zugang nur über Umgebungsvariablen `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`.
+R2-Zugang über die S3-Umgebungsvariablen `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`;
+fehlen die Schlüssel, geht `r2_sync.py` über `api.cloudflare.com` (`--api --konto ID`, Token setzt der Proxy der Cloud-Umgebung ein oder `CF_API_TOKEN`).
 Optionsketten je Handelstag (Verfälle ≤ 90 Tage, Strikes ±25 %), unbereinigte Tageskurse mit Split-Spalte,
 Dividenden, Quartalszahlen, 3-Monats-Zins. IV und Delta selbst berechnet (Bjerksund-Stensland 2002 aus der
 Bid/Ask-Mitte; XSP europäisch mit Black-76 auf den Forward aus der Put-Call-Parität); die Alpha-Vantage-Werte

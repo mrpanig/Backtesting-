@@ -3,8 +3,11 @@
 Sichert av-data/ in einem privaten Cloudflare-R2-Bucket (S3-API, nur Standardbibliothek)
 und stellt es wieder her.
 
-Zugangsdaten nur aus Umgebungsvariablen (nie ausgeben, nie speichern):
-  R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
+Zwei Zugangswege (nie Schlüssel ausgeben oder speichern):
+  S3-API:          R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET (Umgebungsvariablen)
+  Cloudflare-API:  --api [--konto ID] [--bucket NAME]; das Bearer-Token für api.cloudflare.com
+                   setzt der Netzwerk-Proxy der Cloud-Umgebung ein (oder CF_API_TOKEN, falls gesetzt).
+                   Ohne S3-Schlüssel wird automatisch dieser Weg genommen.
 
 Aufruf:
   python3 tools/r2_sync.py hoch                 # alles Neue/Geänderte hochladen (Training + Holdout)
@@ -138,6 +141,70 @@ class R2:
             token = root.findtext(f'{ns}NextContinuationToken')
 
 
+class CFApi:
+    """Gleiche Schnittstelle wie R2, aber über api.cloudflare.com (Bearer-Token)."""
+    def __init__(self, konto, bucket):
+        self.base = f'https://api.cloudflare.com/client/v4/accounts/{konto}/r2/buckets/{bucket}/objects'
+        tok = os.environ.get('CF_API_TOKEN')
+        self.h = {'Authorization': f'Bearer {tok}'} if tok else {}
+
+    def req(self, method, key='', query=None, body=None, tries=5):
+        url = self.base + (f'/{urllib.parse.quote(key, safe="/-_.~")}' if key else '')
+        if query:
+            url += '?' + urllib.parse.urlencode(query)
+        err = None
+        for n in range(tries):
+            h = dict(self.h)
+            if body is not None:
+                h['Content-Type'] = 'application/octet-stream'
+            r = urllib.request.Request(url, data=body, method=method, headers=h)
+            try:
+                with urllib.request.urlopen(r, timeout=600) as resp:
+                    return resp.status, resp.read()
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    return 404, b''
+                err = f'HTTP {e.code}: {e.read()[:300]!r}'
+                if e.code < 500 and e.code != 429:
+                    break
+            except Exception as e:
+                err = e
+            time.sleep(3 * (n + 1))
+        raise RuntimeError(clean(f'Cloudflare-API {method} {key}: {err}'))
+
+    def put(self, key, data):
+        _, b = self.req('PUT', key, body=data)
+        import json
+        et = (json.loads(b).get('result') or {}).get('etag', '')
+        if et and et != hashlib.md5(data).hexdigest():
+            raise RuntimeError(f'PUT {key}: Prüfsumme stimmt nicht')
+
+    def get(self, key):
+        st, b = self.req('GET', key)
+        if st == 404:
+            raise RuntimeError(f'GET {key}: nicht gefunden')
+        return b
+
+    def delete(self, key):
+        self.req('DELETE', key)
+
+    def list(self, prefix):
+        import json
+        out, cursor = [], None
+        while True:
+            q = {'prefix': prefix, 'per_page': 1000}
+            if cursor:
+                q['cursor'] = cursor
+            _, b = self.req('GET', '', q)
+            d = json.loads(b)
+            for o in d.get('result') or []:
+                out.append((o['key'], int(o['size']), o.get('etag', '')))
+            info = d.get('result_info') or {}
+            cursor = info.get('cursor')
+            if not info.get('is_truncated') or not cursor:
+                return out
+
+
 # ---------------------------------------------------------------- Inhalte
 def tar_dir(base, files):
     """Deterministisches Tar (gleiche Dateien ⇒ gleiche Bytes ⇒ gleicher MD5)."""
@@ -237,8 +304,19 @@ def main():
     ap.add_argument('befehl', choices=['hoch', 'runter', 'liste'])
     ap.add_argument('--out', default=os.path.join(ROOT, 'av-data'))
     ap.add_argument('--holdout', action='store_true')
+    ap.add_argument('--api', action='store_true', help='über api.cloudflare.com statt S3')
+    ap.add_argument('--konto', default=os.environ.get('R2_ACCOUNT_ID'))
+    ap.add_argument('--bucket', default=os.environ.get('R2_BUCKET', 'optbt-av'))
     a = ap.parse_args()
-    r2 = R2(creds())
+    s3 = all(os.environ.get(k) for k in ENV)
+    if a.api or not s3:
+        if not a.konto:
+            sys.exit('Fehler: Konto-ID fehlt (--konto oder R2_ACCOUNT_ID).')
+        r2 = CFApi(a.konto, a.bucket)
+        print(f'Weg: Cloudflare-API, Bucket {a.bucket}')
+    else:
+        r2 = R2(creds())
+        print('Weg: S3-API')
     try:
         if a.befehl == 'hoch':
             hoch(r2, a.out)
