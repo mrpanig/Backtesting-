@@ -10,6 +10,8 @@
  *   av.tag('SPY', '2020-03-16')            → { S, r, q, cols, rows, … }
  *   av.tageskurse('SPY')                   → [{ date, close, split, div, earn, r, q, … }]
  *   av.tag('SPY', '2025-03-03', { holdout: true })   → nur mit Schalter
+ *   av.engineData('SPY', { maxDte: 60 })   → Daten im Format der Engine (dates, close, iv, div, earn,
+ *                                           rate, chain), splitbereinigt wie die DoltHub-Daten
  *
  * Kommandozeile:  node tools/av_load.js SPY 2020-03-16 [--holdout]
  */
@@ -69,7 +71,93 @@ function tageskurse(sym, opt) {
   return rows;
 }
 
-module.exports = { HOLDOUT_AB, ROOT, tage, tag, tageskurse };
+// ---------- Umsetzung in das Engine-Format ----------
+const DAY = 86400000;
+const ms = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+const rnd = (v, n) => v == null || !isFinite(v) ? null : +v.toFixed(n);
+
+function splitsOf(sym, opt) {
+  const out = [];
+  for (const t of teile(opt)) {
+    const p = path.join(ROOT, t, sym, 'events.json');
+    if (fs.existsSync(p)) out.push(...(JSON.parse(fs.readFileSync(p, 'utf8')).splits || []));
+  }
+  return out;
+}
+
+// IV der Tageskurve: eigene IV (aus Bid/Ask-Mitte) der zwei Strikes am nächsten am Kurs,
+// Calls und Puts gemittelt, im Verfall am nächsten an 30 Tagen (mindestens 7 Tage).
+function atmIV(snap, S, t) {
+  let best = null;
+  for (const [x, rows] of snap) {
+    const dte = (ms(x) - t) / DAY;
+    if (dte < 7) continue;
+    if (!best || Math.abs(dte - 30) < Math.abs(best.dte - 30)) best = { dte, rows };
+  }
+  if (!best) return NaN;
+  const near = best.rows.slice().sort((a, b) => Math.abs(a[0] - S) - Math.abs(b[0] - S)).slice(0, 2);
+  const v = [];
+  for (const r of near) { if (r[3] > 0) v.push(r[3]); if (r[7] > 0) v.push(r[7]); }
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN;
+}
+
+/*
+ * Daten eines Symbols im Format der Engine:
+ *   { symbol, quelle: 'av', dates, close, iv, div, earn, rate, chain }
+ * - Zeitraum: erster Tag mit Optionsdaten bis letzter Tag (ohne Holdout bis 2024-12-31).
+ * - Splits werden wie bei DoltHub rückwirkend bereinigt (Kurse, Strikes, Bid/Ask, Dividenden),
+ *   nur mit Splits im geladenen Zeitraum. Delta und IV bleiben unverändert.
+ * - IV und Delta der Kette sind die selbst berechneten Werte (Spalten iv/delta), nicht die von Alpha Vantage.
+ * - opt.maxDte: nur Verfälle bis zu so vielen Tagen behalten (spart Speicher).
+ */
+function engineData(sym, opt) {
+  opt = opt || {};
+  const maxDte = opt.maxDte > 0 ? opt.maxDte : 90;
+  const days = tage(sym, opt);
+  if (!days.length) throw new Error(`Keine Alpha-Vantage-Daten für ${sym} in ${ROOT}. Erst mit "python3 tools/r2_sync.py runter" holen.`);
+  const daily = tageskurse(sym, opt).filter(r => r.date >= days[0] && r.close > 0);
+  const splits = splitsOf(sym, opt).filter(([d]) => d > days[0] && d <= daily[daily.length - 1].date).sort();
+  // Faktor je Datum: Produkt aller späteren Splits (am Split-Tag gelten schon die neuen Kurse)
+  const factor = (d) => { let f = 1; for (const [sd, sf] of splits) if (d < sd) f *= sf; return f; };
+  const dates = [], close = [], iv = [], div = [], earn = [], rate = [], chain = [];
+  const byDay = new Set(days);
+  for (const r of daily) {
+    const f = factor(r.date), t = ms(r.date);
+    dates.push(t); close.push(r.close / f); div.push(r.div > 0 ? r.div / f : 0);
+    earn.push(r.earn === 1); rate.push(r.r != null ? r.r : NaN);
+    let v = NaN;
+    if (byDay.has(r.date)) {
+      const x = tag(sym, r.date, opt);
+      if (x && x.rows.length) {
+        const c = x.cols, I = (n) => c.indexOf(n);
+        const [iT, iE, iK, iB, iA, iV, iD, iS] = ['typ', 'verfall', 'strike', 'bid', 'ask', 'iv', 'delta', 'std'].map(I);
+        const exps = new Map();
+        for (const row of x.rows) {
+          if (row[iS] === 0) continue; // angepasste Kontrakte (anderer Basiswert je Kontrakt) weglassen
+          const dte = (ms(row[iE]) - t) / DAY;
+          if (dte < 0 || dte > maxDte) continue;
+          if (!(row[iA] > 0)) continue;
+          const K = rnd(row[iK] / f, 4);
+          let m = exps.get(row[iE]); if (!m) exps.set(row[iE], m = new Map());
+          let q = m.get(K); if (!q) m.set(K, q = [K, null, null, null, null, null, null, null, null]);
+          const o = row[iT] === 'C' ? 1 : 5;
+          q[o] = rnd(row[iB] / f, 4); q[o + 1] = rnd(row[iA] / f, 4); q[o + 2] = row[iV]; q[o + 3] = row[iD];
+        }
+        const e = [...exps.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1)
+          .map(([x2, m]) => [x2, [...m.values()].sort((a, b) => a[0] - b[0])]);
+        if (e.length) { chain.push({ d: r.date, e }); v = atmIV(e, r.close / f, t); }
+      }
+    }
+    iv.push(v);
+  }
+  const out = { symbol: sym, quelle: 'av', dates, close, chain, rate, holdout: opt.holdout === true };
+  if (iv.some(v => v > 0)) out.iv = iv;
+  if (div.some(v => v > 0)) out.div = div;
+  if (earn.some(Boolean)) out.earn = earn;
+  return out;
+}
+
+module.exports = { HOLDOUT_AB, ROOT, tage, tag, tageskurse, engineData };
 
 if (require.main === module) {
   const a = process.argv.slice(2);

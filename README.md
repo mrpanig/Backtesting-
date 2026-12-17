@@ -53,6 +53,7 @@ AV_KEY=… python3 tools/av_fetch.py SPY QQQ --rpm 70   # fortsetzbar, Log in av
 python3 tools/av_fetch.py --nur-start XSP              # nur Datenbereich ermitteln
 python3 tools/av_fetch.py --status                     # Tage und Speicher je Symbol
 node tools/av_load.js SPY 2020-03-16                   # Tag lesen; ab 2025 nur mit --holdout
+node tools/bt.js --quelle av auftrag.json              # Testauftrag mit diesen Daten (bis 2024-12-31)
 python3 tools/r2_sync.py hoch                          # av-data nach Cloudflare R2 sichern (nur Neues)
 python3 tools/r2_sync.py runter [--holdout]            # wiederherstellen; Holdout nur ausdrücklich
 ```
@@ -64,6 +65,10 @@ Bid/Ask-Mitte; XSP europäisch mit Black-76 auf den Forward aus der Put-Call-Par
 stehen nur als `av_iv`/`av_delta` daneben. Daten ab 2025-01-01 liegen getrennt in `av-data/holdout/`.
 
 ## Änderungsprotokoll
+
+### 2026-12-17 – Alpha-Vantage-Daten im Kommandozeilen-Tester
+- `tools/bt.js` kennt die Quelle `av`: im Testauftrag `"quelle": "av"`, im Einzellauf `--quelle av`. `av_load.engineData()` setzt die Tagesdateien in das Engine-Format um: tägliche Ketten (nur Standardkontrakte, Verfälle bis knapp über der größten `dte`), eigene IV/Delta, Splits rückwirkend bereinigt wie bei DoltHub, Dividenden, Quartalszahlen, Zinsen; Tages-IV = ATM-IV um 30 Tage aus den eigenen Werten. Daten ab 2025-01-01 nur mit `--holdout` auf der Kommandozeile; Zeiträume oder `endDate` im Holdout ohne Schalter brechen ab. Kopfzeile und Hinweis nennen die Quelle und den Holdout-Status. App und Engine unverändert.
+- Gegenprobe 2019-03 bis 2024 gegen DoltHub: Kaufen & Halten identisch (SPY, AAPL, NVDA, KO, XLF; Splits korrekt). Bei Ausführung zur Mitte nahezu gleiche Ergebnisse; zu Bid/Ask fällt Alpha Vantage bei KO und XLF schwächer aus, weil dort jeder Ausstieg zu echten Kursen erfolgt statt mit geschätztem Spread aus der wöchentlichen DoltHub-Kette.
 
 ### 2026-12-16 – Alpha-Vantage-Download
 - Neu: `tools/av_fetch.py` (Download, fortsetzbar, Holdout ab 2025 getrennt und schreibgeschützt) und `tools/av_load.js` (Lesen; Daten ab 2025-01-01 nur mit ausdrücklichem Schalter `{ holdout: true }` bzw. `--holdout`). App, Engine und `tools/bt.js` sind unverändert. `av-data/` steht in `.gitignore`. `tools/r2_sync.py` sichert `av-data/` in einem privaten Cloudflare-R2-Bucket (S3-Signatur ohne Fremdbibliothek, Jahres-Archive, nur Geändertes) und stellt es wieder her.

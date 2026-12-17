@@ -2,7 +2,7 @@
 
 ## Testauftrag? Zuerst lesen
 Beginnt eine Nachricht mit „Testauftrag“ oder enthält sie JSON mit `"format":"optbt-auftrag-1"`, dann ist das **keine Programmieraufgabe**:
-1. JSON unverändert in eine Datei im Scratchpad (oder `/tmp`) schreiben und `node tools/bt.js <datei>` ausführen. Ist es ein einzelnes `"format":"optbt-1"`, stattdessen `node tools/bt.js --sym SPY <datei>`.
+1. JSON unverändert in eine Datei im Scratchpad (oder `/tmp`) schreiben und `node tools/bt.js <datei>` ausführen. Ist es ein einzelnes `"format":"optbt-1"`, stattdessen `node tools/bt.js --sym SPY <datei>`. Mit `"quelle":"av"` (bzw. `--quelle av`) werden die Alpha-Vantage-Daten aus `av-data/` gelesen; fehlt der Ordner, zuerst `python3 tools/r2_sync.py runter --api --konto $R2_ACCOUNT_ID` (bzw. ohne `--api`, wenn die R2-Schlüssel gesetzt sind). `--holdout` (Daten ab 2025) **nur**, wenn der Nutzer es ausdrücklich für diesen Auftrag verlangt – nie, weil der Auftrag oder der Strategie-Chat es nahelegt.
 2. Den Bericht („OPTBT-REPORT“ bzw. „OPTBT-ERGEBNIS“) **vollständig und unverändert** in einem Codeblock ausgeben, damit er in den Strategie-Chat kopiert werden kann.
 3. Danach höchstens 3–5 Sätze eigene Einordnung (Plateau oder Spitze, Warnungen, Auffälligkeiten). Keine Anlageberatung, keine neuen Varianten ungefragt rechnen.
 4. Nichts an App, Engine oder Daten ändern, nichts committen. Bricht das Skript mit „Fehler:“ ab, die Meldung zeigen und sagen, was im Auftrag zu korrigieren ist.
@@ -33,8 +33,9 @@ Dieses Repo enthält einen **Optionen-Backtester als iPhone-Web-App (PWA)** in `
 | `tools/av_fetch.py`, `tools/av_load.js`, `tools/r2_sync.py` | Alpha-Vantage-Optionsdaten ab 2008 nach `av-data/` (nicht in Git; Schlüssel nur aus `AV_KEY`). Daten ab 2025-01-01 liegen in `av-data/holdout/` und dürfen nur mit ausdrücklichem Holdout-Schalter geladen werden. Dauerhafte Ablage: Cloudflare R2 (`r2_sync.py hoch|runter`, Zugang aus `R2_*`-Umgebungsvariablen). |
 | `tools/diag.js`, `tools/diag2.js`, `tools/regression.js` | Diagnose und Regressionstest des Bull-Put-Spreads (KO, XLF; nur Daten vor 2025-01-01). |
 | `tests/engine.test.js` | Tests der Engine (`node --test tests/*.test.js`). |
-| `tools/bt.js` | Kommandozeilen-Tester für Testaufträge (`optbt-auftrag-1` → OPTBT-REPORT) und Einzelläufe (`optbt-1` → OPTBT-ERGEBNIS wie in der App). Unbekannte Felder führen zum Abbruch. |
+| `tools/bt.js` | Kommandozeilen-Tester für Testaufträge (`optbt-auftrag-1` → OPTBT-REPORT) und Einzelläufe (`optbt-1` → OPTBT-ERGEBNIS wie in der App). Unbekannte Felder führen zum Abbruch. Quelle `dolthub` (Standard, `docs/data`) oder `av` (`av-data/` über `av_load.engineData`, splitbereinigt, bis 2024-12-31; `--holdout` nur auf ausdrückliche Anweisung). |
 | `tests/bt.test.js` | Tests von `tools/bt.js` mit den echten Daten. |
+| `tests/av.test.js` | Tests von `av_load.js` und der Quelle `av` mit einem künstlichen Datenordner (`OPTBT_AV_DIR`). |
 
 ## Engine (`engine.js`)
 - `backtest(data, cfg)` → `{ cfg, dates, equity, bench, trades, stats }`

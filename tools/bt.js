@@ -5,6 +5,8 @@
 //   node tools/bt.js -                       dasselbe, Auftrag von der Standardeingabe
 //   node tools/bt.js --sym SPY einst.json    Einzellauf mit App-Einstellungen ("optbt-1") → OPTBT-ERGEBNIS
 //   Statt einer Datei geht auch der JSON-Text direkt als Argument. --out datei.md schreibt den Bericht zusätzlich in eine Datei.
+//   --quelle av: Alpha-Vantage-Daten aus av-data/ (tägliche Ketten ab 2008, nur bis 2024-12-31).
+//   --holdout:   mit --quelle av auch die gesperrten Daten ab 2025-01-01 laden (nur für die Endprüfung).
 //
 // Das Format ist in CHAT-ANLEITUNG.md beschrieben. Keine Abhängigkeiten außer Node.
 'use strict';
@@ -13,6 +15,10 @@ const path = require('path');
 const E = require('../docs/engine.js');
 
 const DATA_DIR = path.join(__dirname, '..', 'docs', 'data');
+const AV = require('./av_load.js');
+const QUELLEN = { dolthub: 'DoltHub', av: 'Alpha Vantage' };
+// Datenquelle für diesen Aufruf; holdout nur über die Kommandozeile (--holdout), nie aus dem Auftrag
+const SRC = { quelle: 'dolthub', holdout: false, maxDte: 90 };
 const MAX_RUNS = 3000;
 // Grundeinstellungen wie in der App direkt nach dem Laden echter Daten
 const APP_BASIS = { ...E.DEFAULTS, ...E.PRESETS.csp.exit, legs: E.PRESETS.csp.legs, preset: 'csp', ivMode: 'data', pricing: 'chain', fill: 'bidask', sizePct: 20 };
@@ -40,6 +46,13 @@ function loadData(sym) {
   sym = String(sym).toUpperCase();
   if (dataCache.has(sym)) return dataCache.get(sym);
   if (!/^[A-Z0-9.^-]+$/.test(sym)) fail('Ungültiges Symbol: ' + sym);
+  if (SRC.quelle === 'av') {
+    let d;
+    try { d = AV.engineData(sym, { holdout: SRC.holdout, maxDte: SRC.maxDte }); } catch (e) { fail(e.message); }
+    if (d.dates.length < 3) fail(`Zu wenige Alpha-Vantage-Daten für ${sym}.`);
+    dataCache.set(sym, d);
+    return d;
+  }
   const csv = path.join(DATA_DIR, sym + '.csv');
   if (!fs.existsSync(csv)) {
     const avail = fs.readdirSync(DATA_DIR).filter(f => f.endsWith('.csv')).map(f => f.slice(0, -4));
@@ -94,7 +107,7 @@ function unknownKeys(o) {
   return Object.keys(o).filter(k => !(k in APP_BASIS) && !['format', 'legs', 'preset'].includes(k));
 }
 // Unbekannte Felder führen zum Abbruch statt still ignoriert zu werden (Tippfehler würden sonst Standardwerte rechnen).
-const AUFTRAG_KEYS = ['format', 'titel', 'ziel', 'basis', 'symbole', 'varianten', 'zeitraeume', 'sortierung', 'top', 'mindestTrades'];
+const AUFTRAG_KEYS = ['format', 'titel', 'ziel', 'quelle', 'basis', 'symbole', 'varianten', 'zeitraeume', 'sortierung', 'top', 'mindestTrades'];
 const LEG_KEYS = ['kind', 'side', 'qty', 'mode', 'value', 'ref'];
 function checkLegs(legs, where) {
   if (!Array.isArray(legs)) return;
@@ -123,6 +136,7 @@ function checkAuftrag(o) {
     const u = Object.keys(z || {}).filter(k => !['von', 'bis'].includes(k));
     if (u.length) fail(`Unbekannte Felder in "zeitraeume" Eintrag ${i + 1}: ${u.join(', ')}. Erlaubt: von, bis.`);
   });
+  if (o.quelle != null && !QUELLEN[o.quelle]) fail(`"quelle" unbekannt: ${JSON.stringify(o.quelle)}. Erlaubt: ${Object.keys(QUELLEN).join(', ')}.`);
   if (o.sortierung != null && !METRICS[o.sortierung]) fail(`"sortierung" unbekannt: ${JSON.stringify(o.sortierung)}. Erlaubt: ${Object.keys(METRICS).join(', ')}.`);
 }
 // Variantenpfade: "dte", "sl", "bein1.value" (1-basiert), auch "legs[0].value" (0-basiert)
@@ -187,9 +201,25 @@ function resultText(res, cfg) {
     'Ausstiegsgründe: ' + Object.entries(s.reasons).map(([k, v]) => `${k} ${v}`).join(', '),
     'Jahresrenditen (Strategie / Halten): ' + s.years.map(y => `${y.year}: ${p1(y.ret)} / ${p1(yb.get(y.year))}`).join('; '),
     c.pricing === 'chain'
-      ? `Hinweis: echte Optionskurse (DoltHub), Ausführung ${c.fill === 'bidask' ? 'zu Bid/Ask' : 'zur Mitte ± ' + c.slippage}. Einstiege zu echten Kursen; Ausstiege: ` + Object.entries(E.exitKinds(s)).map(([k, v]) => `${k} ${v}`).join(', ') + ' (IV-Fläche: Spread geschätzt).'
+      ? `Hinweis: echte Optionskurse (${quelleText()}), Ausführung ${c.fill === 'bidask' ? 'zu Bid/Ask' : 'zur Mitte ± ' + c.slippage}. Einstiege zu echten Kursen; Ausstiege: ` + Object.entries(E.exitKinds(s)).map(([k, v]) => `${k} ${v}`).join(', ') + ' (IV-Fläche: Spread geschätzt).'
       : `Hinweis: Optionspreise modelliert (Black-Scholes, IV ${c.ivMode === 'hv' ? 'HV×' + c.ivMult + '+' + c.ivAdd + ' %' : c.ivMode === 'data' ? 'echte IV aus Daten' : 'fest ' + c.ivFixed + ' %'}, Skew ${c.skew}).`
   ].join('\n');
+}
+
+function quelleText() {
+  if (SRC.quelle !== 'av') return 'DoltHub';
+  return 'Alpha Vantage, tägliche Ketten, IV/Delta selbst berechnet' + (SRC.holdout ? ', INKLUSIVE HOLDOUT ab ' + AV.HOLDOUT_AB : ', Holdout ab ' + AV.HOLDOUT_AB + ' gesperrt');
+}
+// Verfälle, die geladen werden müssen: etwas mehr als die größte Laufzeit, damit der nächstliegende Verfall dabei ist
+function setMaxDte(dtes) {
+  const m = Math.max(...dtes.map(Number).filter(isFinite), 1);
+  SRC.maxDte = Math.min(90, Math.ceil(m * 1.5) + 14);
+}
+// Ohne --holdout darf kein Zeitraum in den gesperrten Bereich zeigen (sonst würde still kürzer gerechnet)
+function checkHoldout(cfgs, periods) {
+  if (SRC.quelle !== 'av' || SRC.holdout) return;
+  const bad = [...cfgs.flatMap(c => [c.startDate, c.endDate]), ...periods.map(z => z.von)].filter(d => d && String(d) >= AV.HOLDOUT_AB);
+  if (bad.length) fail(`Datum ${bad[0]} liegt im gesperrten Holdout (ab ${AV.HOLDOUT_AB}). Die Alpha-Vantage-Daten reichen ohne --holdout nur bis 2024-12-31.`);
 }
 
 // ---------- Testauftrag ----------
@@ -226,6 +256,11 @@ function auftrag(o) {
     : [{ von: '', bis: '2021-12-31' }, { von: '2022-01-01', bis: '' }];
   const runsMain = combos.length * symbols.length;
   if (runsMain > MAX_RUNS) fail(`${runsMain} Läufe sind zu viele (max. ${MAX_RUNS}). Bitte weniger Werte je Variante.`);
+  if (o.quelle) SRC.quelle = o.quelle;
+  if (SRC.holdout && SRC.quelle !== 'av') fail('--holdout gilt nur für die Quelle "av".');
+  const cfgs = combos.map(combo => { let c = { ...basis, legs: basis.legs.map(L => ({ ...L })) }; combo.forEach(([k, v]) => { c = setPath(c, k, v); }); return c; });
+  checkHoldout([basis, ...cfgs], periods);
+  setMaxDte([basis.dte, ...cfgs.map(c => c.dte)]);
   symbols.forEach(loadData);
 
   // 1) Raster auf allen Symbolen, voller Zeitraum
@@ -248,7 +283,7 @@ function auftrag(o) {
   if (o.titel) out('Auftrag: ' + o.titel);
   if (o.ziel) out('Ziel: ' + o.ziel);
   const d0 = loadData(symbols[0]);
-  out(`Daten: ${symbols.join(', ')} (DoltHub), ${rows[0].res[0].from} bis ${rows[0].res[0].to}` + (basis.startDate || basis.endDate ? ' (begrenzt durch startDate/endDate)' : ''));
+  out(`Daten: ${symbols.join(', ')} (${quelleText()}), ${rows[0].res[0].from} bis ${rows[0].res[0].to}` + (basis.startDate || basis.endDate ? ' (begrenzt durch startDate/endDate)' : ''));
   out(`Strategie-Basis: ${(E.PRESETS[basis.preset] || { name: 'Eigene' }).name} (${E.describeLegs(basis.legs)}), Preise: ${basis.pricing === 'chain' ? 'echte Ketten, Ausführung ' + basis.fill : 'Modell, IV ' + basis.ivMode}` +
     `; Zinsen ${basis.rData ? 'echt' : 'fest ' + basis.r + ' %'}; Kaufen & Halten ${basis.divs ? 'mit' : 'ohne'} Dividenden${basis.earnAvoid ? '; keine Position über Quartalszahlen' : ''}`);
   out(`Getestet: ${combos.length} Varianten × ${symbols.length} Symbol(e) = ${runsMain} Läufe. Sortiert nach ${METRICS[metric]} (Mittel über die Symbole). Varianten mit < ${minTrades} Trades auf einem Symbol werden nicht gerankt.`);
@@ -341,6 +376,8 @@ function main() {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--sym') sym = args[++i];
     else if (args[i] === '--out') outFile = args[++i];
+    else if (args[i] === '--quelle') { SRC.quelle = String(args[++i]).toLowerCase(); if (!QUELLEN[SRC.quelle]) fail(`--quelle unbekannt. Erlaubt: ${Object.keys(QUELLEN).join(', ')}.`); }
+    else if (args[i] === '--holdout') SRC.holdout = true;
     else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 9).join('\n')); return; }
     else input = args[i];
   }
@@ -352,6 +389,9 @@ function main() {
   else {
     checkCfgKeys(o, 'den Einstellungen');
     const cfg = applyCfg(APP_BASIS, o);
+    if (SRC.holdout && SRC.quelle !== 'av') fail('--holdout gilt nur mit --quelle av.');
+    checkHoldout([cfg], []);
+    setMaxDte([cfg.dte]);
     text = resultText(run(sym, cfg), cfg);
   }
   console.log(text);
@@ -359,4 +399,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { auftrag, applyCfg, resultText, run, APP_BASIS };
+module.exports = { auftrag, applyCfg, resultText, run, APP_BASIS, SRC };

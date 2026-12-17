@@ -134,6 +134,7 @@ ein ganzes Raster von Varianten auf den echten Daten durch. Wenn ich nach einem
 {"format":"optbt-auftrag-1",
  "titel": "kurzer Name",
  "ziel": "woran wir Erfolg messen, z. B. Sharpe > Halten und max. DD < 15 %",
+ "quelle": "av",  (oder "dolthub" = Standard)
  "basis": { Einstellungen wie im App-Format, nur Abweichungen vom App-Standard nötig },
  "symbole": ["SPY","DIA","AAPL"],
  "varianten": { "dte":[30,45], "bein1.value":[0.15,0.2,0.3], "sl":[0,150,200] },
@@ -147,7 +148,15 @@ ein ganzes Raster von Varianten auf den echten Daten durch. Wenn ich nach einem
   lieber 3 sinnvolle Werte je Parameter als 10.
 - Standard der Basis: echte Ketten (pricing "chain", fill "bidask", ivMode "data"),
   Vorlage csp mit pt 50, sl 200, closeDte 21, dte 45, capital 100000, units 1, sizePct 20.
-- Ohne "zeitraeume" werden 2019–2021 und 2022–heute geprüft.
+- Ohne "zeitraeume" werden 2019–2021 und 2022–heute geprüft (mit "quelle": "av" ab 2008).
+- "quelle": "dolthub" (Standard): Kurse ab 1999, Optionsketten wöchentlich ab 2019 bis heute;
+  Ausstiege zwischen den Schnappschüssen über eine IV-Fläche mit geschätztem Spread.
+  "quelle": "av" (Alpha Vantage): tägliche Optionsketten ab 2008 (GLD ab Juni 2008),
+  IV/Delta selbst aus der Bid/Ask-Mitte berechnet, Ausstiege zu echten Bid/Ask-Kursen.
+  Symbole: SPY, QQQ, IWM, DIA, XSP (nur bis Mai 2024), XLK, XLF, XLE, GLD, TLT,
+  AAPL, MSFT, NVDA, AMD, KO, BAC. Endet am 2024-12-31: Daten ab 2025 sind als Holdout
+  gesperrt und werden nur auf meine ausdrückliche Anweisung für die Endprüfung einer
+  fertigen Strategie freigegeben. Zeiträume oder endDate ab 2025 führen sonst zu „Fehler:“.
 - Nur bekannte Feldnamen verwenden: Unbekannte Felder (Tippfehler, nicht vorhandene Einstellungen,
   falsche Bein-Felder, unbekannte "sortierung") lassen den Auftrag mit „Fehler:“ abbrechen.
 
