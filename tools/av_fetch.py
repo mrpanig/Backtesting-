@@ -27,7 +27,7 @@ Ein Abbruch (Strg+C, Container-Ende) verliert höchstens die gerade laufenden Ta
 """
 import argparse, datetime as dt, gzip, json, math, os, re, sys, threading, time
 import urllib.parse, urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 
 import numpy as np
 
@@ -86,8 +86,8 @@ def log(msg):
             f.write(line + '\n')
 
 
-def av(tries=6, **params):
-    """Ein Abruf. Liefert dict (JSON) oder str (CSV)."""
+def av(tries=6, raw=False, **params):
+    """Ein Abruf. Liefert dict (JSON) oder str (CSV); raw=True: Bytes großer Antworten ungeparst."""
     if not KEY:
         sys.exit('Fehler: Umgebungsvariable AV_KEY fehlt.')
     params['apikey'] = KEY
@@ -101,6 +101,8 @@ def av(tries=6, **params):
                 body = r.read()
             if params.get('datatype') == 'csv' and not body.lstrip().startswith(b'{'):
                 return body.decode()
+            if raw and len(body) > 4096:
+                return body
             d = json.loads(body)
             info = d.get('Information') or d.get('Note')
             if info and ('rate limit' in info.lower() or 'frequency' in info.lower()
@@ -122,9 +124,20 @@ def av(tries=6, **params):
                              f'{params.get("date", "")}: {err}'))
 
 
-def options_day(sym, date):
-    d = av(function='HISTORICAL_OPTIONS', symbol=sym, date=date)
+def options_day(sym, date, raw=False):
+    d = av(raw=raw, function='HISTORICAL_OPTIONS', symbol=sym, date=date)
+    if isinstance(d, bytes):
+        return d
     return d.get('data') or []
+
+
+def process_raw(sym, day, body, european):
+    """Im Rechenprozess: JSON einlesen und verarbeiten (entlastet das GIL der Abruf-Threads)."""
+    rows = json.loads(body).get('data') or [] if isinstance(body, bytes) else body
+    if not rows:
+        return None, 0, 0
+    data, n = process(sym, day, rows, european)
+    return data, n, len(rows)
 
 
 # ---------------------------------------------------------------- Bewertung
@@ -245,22 +258,45 @@ def price(call, S, K, T, r, q, v, european):
     return out
 
 
-def implied(call, S, K, T, r, q, target, european, it=38):
-    lo = np.full_like(target, 0.005)
-    hi = np.full_like(target, 5.0)
+def _bisect(call, S, K, T, r, q, target, european, lo, hi, it):
     plo = price(call, S, K, T, r, q, lo, european)
     phi = price(call, S, K, T, r, q, hi, european)
     ok = (target > plo + 1e-9) & (target < phi)
     for _ in range(it):
         mid = 0.5 * (lo + hi)
-        pm = price(call, S, K, T, r, q, mid, european)
-        up = pm < target
+        up = price(call, S, K, T, r, q, mid, european) < target
         lo = np.where(up, mid, lo)
         hi = np.where(up, hi, mid)
-    iv = 0.5 * (lo + hi)
+    return 0.5 * (lo + hi), ok
+
+
+def _sub(x, m):
+    return x[m] if np.ndim(x) else x
+
+
+def implied(call, S, K, T, r, q, target, european, it=38):
+    """IV per Bisektion. Amerikanisch: erst europäische IV (billig), dann enger Bereich
+    [0,5·IV_eu, IV_eu] (amerikanischer Preis ≥ europäischer ⇒ IV_am ≤ IV_eu); Rest mit vollem Bereich."""
+    n = len(target)
+    lo0, hi0 = np.full(n, 0.005), np.full(n, 5.0)
+    ivE, okE = _bisect(call, S, K, T, r, q, target, True, lo0, hi0, it)
+    if european:
+        iv, ok = ivE, okE
+    else:
+        iv, ok = np.full(n, np.nan), np.zeros(n, bool)
+        lo = np.where(okE, np.maximum(0.005, 0.5 * ivE), 0.005)
+        hi = np.where(okE, np.minimum(5.0, ivE * 1.0001 + 1e-6), 5.0)
+        a, oka = _bisect(call, S, K, T, r, q, target, False, lo, hi, 24)
+        iv[oka], ok[oka] = a[oka], True
+        rest = ~oka
+        if rest.any():
+            b, okb = _bisect(call[rest], _sub(S, rest), K[rest], T[rest], r, q, target[rest], False,
+                             lo0[rest], hi0[rest], it)
+            iv[rest], ok[rest] = b, okb
+    v = np.where(ok, iv, 0.2)
     h = 1e-3
-    d = (price(call, S * (1 + h), K, T, r, q, np.where(ok, iv, 0.2), european)
-         - price(call, S * (1 - h), K, T, r, q, np.where(ok, iv, 0.2), european)) / (2 * S * h)
+    d = (price(call, S * (1 + h), K, T, r, q, v, european)
+         - price(call, S * (1 - h), K, T, r, q, v, european)) / (2 * S * h)
     return np.where(ok, iv, np.nan), np.where(ok, d, np.nan)
 
 
@@ -589,14 +625,17 @@ def run_symbol(sym, out, rates, bis, workers, nur_start=False):
     log(f'{sym}: {len(todo)} Tage offen')
     t0, done, byt = time.time(), 0, 0
 
-    def job(day):
-        rows = options_day(sym, day['d'])
-        if not rows:
-            return day['d'], None, 0, 0
-        data, n = process(sym, day, rows, european)
-        return day['d'], data, n, len(rows)
+    # Abruf in Threads, Rechnung (IV) in Prozessen – sonst bremst das GIL auf ~1,5 Kerne
+    pool = ProcessPoolExecutor(max(1, os.cpu_count() or 1))
 
-    with ThreadPoolExecutor(workers) as ex:
+    def job(day):
+        body = options_day(sym, day['d'], raw=True)
+        if not body:
+            return day['d'], None, 0, 0
+        data, n, raw = pool.submit(process_raw, sym, day, body, european).result()
+        return day['d'], data, n, raw
+
+    with pool, ThreadPoolExecutor(workers) as ex:
         futs = {ex.submit(job, x): x for x in todo}
         for f in as_completed(futs):
             d = futs[f]['d']
