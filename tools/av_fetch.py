@@ -39,6 +39,15 @@ MAX_DTE = 90
 STRIKE_BAND = 0.25
 EUROPEAN = {'XSP', 'SPX'}         # europäisch, Barausgleich
 DIV_PROXY = {'XSP': 'SPY'}        # Dividendenrendite vom ETF übernehmen
+# Alte Ticker bei Alpha Vantage: (alter Ticker, gilt bis ausschließlich Datum)
+ALIAS = {'QQQ': [('QQQQ', '2011-03-23')]}
+
+
+def ticker(sym, d):
+    for alt, bis in ALIAS.get(sym, []):
+        if d < bis:
+            return alt
+    return sym
 OPT_COLS = ['typ', 'verfall', 'strike', 'bid', 'ask', 'last', 'volume', 'oi',
             'iv', 'delta', 'av_iv', 'av_delta', 'std']
 # typ: 'C'/'P'; std: 1 = Standardkontrakt (contractID-Wurzel = Symbol), 0 = angepasst (z. B. nach Split)
@@ -125,7 +134,7 @@ def av(tries=6, raw=False, **params):
 
 
 def options_day(sym, date, raw=False):
-    d = av(raw=raw, function='HISTORICAL_OPTIONS', symbol=sym, date=date)
+    d = av(raw=raw, function='HISTORICAL_OPTIONS', symbol=ticker(sym, date), date=date)
     if isinstance(d, bytes):
         return d
     return d.get('data') or []
@@ -493,7 +502,7 @@ def process(sym, day, rows, european):
         if dte < 0 or dte > MAX_DTE or abs(K / S - 1) > STRIKE_BAND:
             continue
         cid = x.get('contractID') or ''
-        std = 1 if cid[:-15] == sym else 0
+        std = 1 if cid[:-15] == ticker(sym, d) else 0
         keep.append((x, K, exp, dte, std))
     n = len(keep)
     out_rows = []
