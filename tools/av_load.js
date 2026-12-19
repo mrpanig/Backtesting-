@@ -107,6 +107,7 @@ function atmIV(snap, S, t) {
  * - Zeitraum: erster Tag mit Optionsdaten bis letzter Tag (ohne Holdout bis 2024-12-31).
  * - Splits werden wie bei DoltHub rückwirkend bereinigt (Kurse, Strikes, Bid/Ask, Dividenden),
  *   nur mit Splits im geladenen Zeitraum. Delta und IV bleiben unverändert.
+ * - Verfallsdaten auf einem handelsfreien Tag (bis 2015 Samstag) werden auf den letzten Handelstag davor gelegt.
  * - IV und Delta der Kette sind die selbst berechneten Werte (Spalten iv/delta), nicht die von Alpha Vantage.
  * - opt.maxDte: nur Verfälle bis zu so vielen Tagen behalten (spart Speicher).
  */
@@ -121,6 +122,25 @@ function engineData(sym, opt) {
   const factor = (d) => { let f = 1; for (const [sd, sf] of splits) if (d < sd) f *= sf; return f; };
   const dates = [], close = [], iv = [], div = [], earn = [], rate = [], chain = [];
   const byDay = new Set(days);
+  // Verfallsdatum → letzter Handelstag am oder vor dem Verfall. Bis 2015 tragen die Standard-Verfälle einen
+  // Samstag als Datum (gehandelt und abgerechnet am Freitag); ohne Umrechnung würde die Engine erst am Montag abrechnen.
+  const tradeDays = daily.map(r => r.date);
+  const lastDay = tradeDays[tradeDays.length - 1];
+  const expMap = new Map();
+  const handelsVerfall = (x) => {
+    let v = expMap.get(x);
+    if (v === undefined) {
+      v = x;
+      if (x <= lastDay && !byDay.has(x) && tradeDays.indexOf(x) < 0) {
+        let lo = 0, hi = tradeDays.length - 1;
+        while (lo < hi) { const m = (lo + hi + 1) >> 1; if (tradeDays[m] <= x) lo = m; else hi = m - 1; }
+        // nur Wochenende/Feiertag überbrücken (höchstens 3 Tage), keine Lücken in den Kursdaten
+        if (tradeDays[lo] <= x && (ms(x) - ms(tradeDays[lo])) / DAY <= 3) v = tradeDays[lo];
+      }
+      expMap.set(x, v);
+    }
+    return v;
+  };
   for (const r of daily) {
     const f = factor(r.date), t = ms(r.date);
     dates.push(t); close.push(r.close / f); div.push(r.div > 0 ? r.div / f : 0);
@@ -138,7 +158,8 @@ function engineData(sym, opt) {
           if (dte < 0 || dte > maxDte) continue;
           if (!(row[iA] > 0)) continue;
           const K = rnd(row[iK] / f, 4);
-          let m = exps.get(row[iE]); if (!m) exps.set(row[iE], m = new Map());
+          const ve = handelsVerfall(row[iE]);
+          let m = exps.get(ve); if (!m) exps.set(ve, m = new Map());
           let q = m.get(K); if (!q) m.set(K, q = [K, null, null, null, null, null, null, null, null]);
           const o = row[iT] === 'C' ? 1 : 5;
           q[o] = rnd(row[iB] / f, 4); q[o + 1] = rnd(row[iA] / f, 4); q[o + 2] = row[iV]; q[o + 3] = row[iD];

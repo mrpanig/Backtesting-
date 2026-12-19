@@ -29,7 +29,8 @@ for (const [d, S] of tage) {
     ['P', exp, S, S * 0.019, S * 0.02, null, 1, 1, 0.22, -0.5, 0.9, -0.9, 1],
     ['P', exp, S * 0.9, S * 0.004, S * 0.005, null, 1, 1, 0.25, -0.15, 0.9, -0.9, 1],
     ['P', exp, S * 0.8, 0.5, 0.6, null, 1, 1, 0.3, -0.05, 0.9, -0.9, 0], // angepasster Kontrakt → weglassen
-    ['C', '2024-01-01', S, 1, 1.1, null, 1, 1, 0.2, 0.5, 0.2, 0.5, 1] // verfallen → weglassen
+    ['C', '2024-01-01', S, 1, 1.1, null, 1, 1, 0.2, 0.5, 0.2, 0.5, 1], // verfallen → weglassen
+    ...(d === '2024-05-30' ? [['P', '2024-06-01', S * 0.95, 0.1, 0.2, null, 1, 1, 0.5, -0.1, 0.5, -0.1, 1]] : []) // Samstag → Freitag
   ]);
 }
 const kopf = 'date,open,high,low,close,volume,split,div,earn,r,q';
@@ -57,8 +58,9 @@ test('engineData: Engine-Format, Splits rückwirkend bereinigt, nur Standardkont
   assert.ok(d.earn[1] && !d.earn[0]);
   assert.deepStrictEqual(d.rate, [2, 2, 2, 2]);
   assert.strictEqual(d.chain.length, 4);
-  const [exp, rows] = d.chain[0].e[0];
-  assert.strictEqual(d.chain[0].e.length, 1); // verfallener Verfall fehlt
+  // verfallener Verfall fehlt; Samstags-Verfall 2024-06-01 liegt auf dem Handelstag 2024-05-31
+  assert.deepStrictEqual(d.chain[0].e.map(x => x[0]), ['2024-05-31', '2024-06-28']);
+  const [exp, rows] = d.chain[0].e[1];
   assert.strictEqual(exp, '2024-06-28');
   assert.deepStrictEqual(rows.map(r => r[0]), [90, 100]); // Strike 160 (angepasst) fehlt, Strikes halbiert
   const atm = rows[1];
@@ -71,7 +73,7 @@ test('engineData: Engine-Format, Splits rückwirkend bereinigt, nur Standardkont
   assert.strictEqual(h.dates.length, 5);
   assert.strictEqual(h.close[4], 110);
   // maxDte begrenzt die Verfälle
-  assert.strictEqual(AV.engineData('TST', { maxDte: 10 }).chain.filter(s => s.e.length).length, 0);
+  assert.deepStrictEqual(AV.engineData('TST', { maxDte: 10 }).chain.map(s => s.e.map(x => x[0]).join()), ['2024-05-31']);
 });
 
 const BT = path.join(__dirname, '..', 'tools', 'bt.js');

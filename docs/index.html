@@ -186,6 +186,10 @@ h3.mini{font-size:15px;margin:8px 0 0}
     </div>
     <label class="chk"><input type="checkbox" id="earnAvoid"> Keine Position über Quartalszahlen halten (nur Einzelaktien mit Terminen)</label>
     <div class="row">
+      <label>Trendfilter SMA Tage (0 = aus)<input id="trendSma" inputmode="text" value="0"></label>
+    </div>
+    <p class="note">Trendfilter: Bei N &gt; 0 nur einsteigen, wenn der Schlusskurs über dem Durchschnitt der letzten N Tage liegt, bei −N nur darunter (z. B. 200 oder −50).</p>
+    <div class="row">
       <label>Breite der Spreads<select id="widthTol"><option value="-1">beliebig (nächster Strike)</option><option value="0">exakt wie eingestellt</option><option value="0.5">± 0,5 Punkte</option><option value="1">± 1 Punkt</option><option value="2.5">± 2,5 Punkte</option><option value="5">± 5 Punkte</option></select></label>
       <label>Max. Verlust je Trade $ (0 = aus)<input id="maxLossPerTrade" inputmode="decimal" value="0"></label>
     </div>

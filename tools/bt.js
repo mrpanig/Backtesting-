@@ -81,6 +81,7 @@ function normLegs(legs) {
     out.qty = Math.max(1, Math.round(toNum(out.qty, 'qty')));
     out.value = toNum(out.value, `Bein ${i + 1} value`);
     out.ref = Math.round(toNum(out.ref, 'ref'));
+    if (out.dte != null && out.dte !== '') { out.dte = Math.round(toNum(out.dte, `Bein ${i + 1} dte`)); if (!(out.dte > 0)) delete out.dte; } else delete out.dte;
     return out;
   });
 }
@@ -108,7 +109,7 @@ function unknownKeys(o) {
 }
 // Unbekannte Felder führen zum Abbruch statt still ignoriert zu werden (Tippfehler würden sonst Standardwerte rechnen).
 const AUFTRAG_KEYS = ['format', 'titel', 'ziel', 'quelle', 'basis', 'symbole', 'varianten', 'zeitraeume', 'sortierung', 'top', 'mindestTrades'];
-const LEG_KEYS = ['kind', 'side', 'qty', 'mode', 'value', 'ref'];
+const LEG_KEYS = ['kind', 'side', 'qty', 'mode', 'value', 'ref', 'dte'];
 function checkLegs(legs, where) {
   if (!Array.isArray(legs)) return;
   legs.forEach((L, i) => {
@@ -167,9 +168,45 @@ function run(sym, cfg) {
     pf: s.profitFactor, worst: s.worstTrade, total: s.totalReturn, years: s.years,
     modelExits: cfg.pricing === 'chain' ? s.trades - s.quotedExits - s.surfaceExits : 0,
     skippedMargin: s.skippedMargin, maxMarginPct: s.maxMarginPct, earnRisk: !!d.earn && !cfg.earnAvoid,
-    bench: s.bench, from: E.fmtDate(r.dates[0]), to: E.fmtDate(r.dates[r.dates.length - 1])
+    bench: s.bench, from: E.fmtDate(r.dates[0]), to: E.fmtDate(r.dates[r.dates.length - 1]),
+    ...kontrakt(r)
   };
 }
+// Kennzahlen je Kontrakt (eine Einheit der Strategie, alle Beine): Kapitalbedarf, schlechtester Verlust, Prämien
+function median(a) { const b = a.filter(isFinite).sort((x, y) => x - y); if (!b.length) return NaN; const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; }
+function kontrakt(r) {
+  const t = r.trades.filter(x => x.units > 0);
+  const per = (f) => t.map(x => f(x) / x.units);
+  const gz = t.filter(x => x.reason === 'Gewinnziel');
+  return {
+    kapMed: median(per(x => x.margin)), kapMax: t.length ? Math.max(...per(x => x.margin)) : NaN,
+    worstK: t.length ? Math.min(...per(x => x.pnl)) : NaN,
+    premFill: mean(per(x => x.fillPremium)), premMid: mean(per(x => x.premium)), feesK: mean(per(x => x.fees)),
+    gzN: gz.length, gzLoss: gz.filter(x => x.pnl < 0).length
+  };
+}
+// Stressfenster: Drawdown von Strategie und Kaufen & Halten innerhalb des Fensters (Spitze ab Fensterbeginn)
+const STRESS = [['Finanzkrise', '2008-09-01', '2009-03-31'], ['US-Rating 2011', '2011-07-01', '2011-10-31'], ['China/Öl', '2015-08-01', '2016-02-29'],
+  ['Q4 2018', '2018-10-01', '2018-12-31'], ['Corona', '2020-02-15', '2020-04-30'], ['Bärenmarkt 2022', '2022-01-01', '2022-10-31']];
+function windowDD(dates, eq, von, bis) {
+  const a = E.parseDate(von), b = E.parseDate(bis);
+  let peak = -Infinity, dd = 0, n = 0;
+  for (let k = 0; k < dates.length; k++) {
+    if (dates[k] < a || dates[k] > b) continue;
+    n++; if (eq[k] > peak) peak = eq[k];
+    if (peak > 0) dd = Math.max(dd, (peak - eq[k]) / peak);
+  }
+  return n >= 20 ? dd : NaN;
+}
+function stressText(x) {
+  const r = x.r;
+  const parts = STRESS.map(([name, von, bis]) => {
+    const dd = windowDD(r.dates, r.equity, von, bis);
+    return isFinite(dd) ? `${name} ${p1(dd)} (Halten ${p1(windowDD(r.dates, r.bench, von, bis))})` : null;
+  }).filter(Boolean);
+  return parts.length ? parts.join(', ') : 'kein Stressfenster im Zeitraum';
+}
+const f0 = (v) => isFinite(v) ? v.toFixed(0) : '–';
 const METRICS = { sharpe: 'Sharpe', cagr: 'Rendite p.a.', calmar: 'Calmar', pf: 'Profit-Faktor' };
 function score(x, metric) { const v = x[metric]; return isFinite(v) ? v : (v === Infinity ? 99 : -99); }
 
@@ -177,7 +214,7 @@ function score(x, metric) { const v = x[metric]; return isFinite(v) ? v : (v ===
 function appJSON(c) {
   const exp = { format: 'optbt-1' };
   for (const k of Object.keys(APP_BASIS)) if (k !== 'ivrLookback' && k !== 'legs') exp[k] = c[k];
-  exp.legs = c.legs.map(L => L.kind === 'S' ? { kind: 'S', side: L.side, qty: L.qty } : { kind: L.kind, side: L.side, qty: L.qty, mode: L.mode, value: L.value, ...(L.mode === 'width' ? { ref: L.ref } : {}) });
+  exp.legs = c.legs.map(L => L.kind === 'S' ? { kind: 'S', side: L.side, qty: L.qty } : { kind: L.kind, side: L.side, qty: L.qty, mode: L.mode, value: L.value, ...(L.mode === 'width' ? { ref: L.ref } : {}), ...(L.dte > 0 ? { dte: L.dte } : {}) });
   return exp;
 }
 
@@ -260,7 +297,7 @@ function auftrag(o) {
   if (SRC.holdout && SRC.quelle !== 'av') fail('--holdout gilt nur für die Quelle "av".');
   const cfgs = combos.map(combo => { let c = { ...basis, legs: basis.legs.map(L => ({ ...L })) }; combo.forEach(([k, v]) => { c = setPath(c, k, v); }); return c; });
   checkHoldout([basis, ...cfgs], periods);
-  setMaxDte([basis.dte, ...cfgs.map(c => c.dte)]);
+  setMaxDte([basis, ...cfgs].flatMap(c => [c.dte, ...c.legs.map(L => L.dte || 0)]));
   symbols.forEach(loadData);
 
   // 1) Raster auf allen Symbolen, voller Zeitraum
@@ -270,9 +307,12 @@ function auftrag(o) {
     combo.filter(([k]) => k === 'preset').forEach(([k, v]) => { cfg = setPath(cfg, k, v); });
     combo.filter(([k]) => k !== 'preset').forEach(([k, v]) => { cfg = setPath(cfg, k, v); });
     const res = symbols.map(s => run(s, cfg));
+    // Ausführung zur Mitte bzw. zu Bid/Ask zum Vergleich für jede Variante
+    const altFill = cfg.pricing === 'chain' ? (cfg.fill === 'bidask' ? 'mid' : 'bidask') : null;
+    const alt = altFill ? symbols.map(s => run(s, { ...cfg, fill: altFill })) : null;
     const sc = mean(res.map(x => score(x, metric)));
     const thin = res.some(x => x.trades < minTrades);
-    return { i: i + 1, combo, cfg, res, sc, thin };
+    return { i: i + 1, combo, cfg, res, alt, altFill, sc, thin };
   });
   const ranked = rows.filter(r => !r.thin).sort((a, b) => b.sc - a.sc);
   const thinRows = rows.filter(r => r.thin);
@@ -302,6 +342,25 @@ function auftrag(o) {
     out(`| ${r.i}${r.thin ? '*' : ''} | ${label(r.combo)} | ` + r.res.map(x => `${p1(x.cagr)} / ${p1(x.maxDD)} / ${f2(x.sharpe)} / ${x.trades}`).join(' | ') + ` | ${f2(r.sc)} |`);
   }
   if (thinRows.length) out(`\n* zu wenige Trades (< ${minTrades}), nicht gerankt.`);
+  out();
+
+  // 2b) Kosten und Risiko je Variante und Symbol ($ je Kontrakt = eine Einheit der Strategie mit allen Beinen)
+  out('## Kosten und Risiko je Variante ($ je Kontrakt)');
+  out('| Nr | Symbol | p.a. ' + basis.fill + ' | p.a. ' + (rows[0].altFill || '–') + ' | PF | Kapital Median / Max | schlechtester Trade | Ø Prämie Ausführung / Mitte | Ø Gebühren (% der Prämie) | Gewinnziel mit Verlust | übersprungen | Ausstiege |');
+  out('|---|---|---|---|---|---|---|---|---|---|---|---|');
+  for (const r of order) {
+    r.res.forEach((x, k) => {
+      const a = r.alt ? r.alt[k] : null;
+      const skip = E.skipReasons(x.r.stats).filter(([, v]) => v).map(([n, v]) => `${n} ${v}`).join(', ') || '–';
+      const ex = Object.entries(E.exitKinds(x.r.stats)).map(([n, v]) => `${n} ${v}`).join(', ');
+      const feePct = Math.abs(x.premFill) > 0 ? ` (${(x.feesK / Math.abs(x.premFill) * 100).toFixed(0)} %)` : '';
+      out(`| ${r.i} | ${x.sym} | ${p1(x.cagr)} | ${a ? p1(a.cagr) : '–'} | ${f2(x.pf)} | ${f0(x.kapMed)} / ${f0(x.kapMax)} | ${f0(x.worstK)} | ${f2(x.premFill)} / ${f2(x.premMid)} | ${f2(x.feesK)}${feePct} | ${x.gzN ? `${x.gzLoss} von ${x.gzN} (${p1(x.gzLoss / x.gzN)})` : '–'} | ${skip} | ${ex} |`);
+    });
+  }
+  out('Prämie > 0 = Einnahme. Gebühren je Kontrakt für Ein- und Ausstieg. Kapital = max. Verlust zu Ausführungspreisen inkl. Gebühren.');
+  out();
+  out('## Drawdown in Stressfenstern (Strategie, in Klammern Kaufen & Halten)');
+  for (const r of order) out(`- ${r.i} ${label(r.combo)}: ` + r.res.map(x => `${x.sym}: ${stressText(x)}`).join(' | '));
   out();
 
   if (!tops.length) {
@@ -336,15 +395,15 @@ function auftrag(o) {
       for (const s of sym0) {
         let x;
         try { x = run(s, cfg); } catch (e) { continue; }
-        per.push(`${s} ${x.from}–${x.to}: ${p1(x.cagr)} p.a. (Halten ${p1(x.bench.cagr)}), DD ${p1(x.maxDD)}, Sharpe ${f2(x.sharpe)}, ${x.trades} Trades`);
+        per.push(`${s} ${x.from}–${x.to}: ${p1(x.cagr)} p.a. (Halten ${p1(x.bench.cagr)}), DD ${p1(x.maxDD)} (Halten ${p1(x.bench.maxDD)}), Sharpe ${f2(x.sharpe)} (Halten ${f2(x.bench.sharpe)}), ${x.trades} Trades`);
         if (x.cagr < 0) warn.push(`${s}: Verlust im Zeitraum ${x.from} bis ${x.to} (${p1(x.cagr)} p.a.).`);
       }
     }
     out('Teilzeiträume: ' + (per.length ? '\n  ' + per.join('\n  ') : 'keine'));
     // Ausführung und Preismodell
     if (t.cfg.pricing === 'chain') {
-      const alt = t.cfg.fill === 'bidask' ? 'mid' : 'bidask';
-      const fx = symbols.map(s => run(s, { ...t.cfg, fill: alt }));
+      const alt = t.altFill;
+      const fx = t.alt;
       const mx = symbols.map(s => run(s, { ...t.cfg, pricing: 'model', ivMode: 'data' }));
       out(`Ausführung "${alt}" statt "${t.cfg.fill}": ` + fx.map(x => `${x.sym} ${p1(x.cagr)} p.a., Sharpe ${f2(x.sharpe)}`).join(' | '));
       out('Zum Vergleich Modell (Black-Scholes, echte IV): ' + mx.map(x => `${x.sym} ${p1(x.cagr)} p.a., Sharpe ${f2(x.sharpe)}`).join(' | '));
@@ -391,7 +450,7 @@ function main() {
     const cfg = applyCfg(APP_BASIS, o);
     if (SRC.holdout && SRC.quelle !== 'av') fail('--holdout gilt nur mit --quelle av.');
     checkHoldout([cfg], []);
-    setMaxDte([cfg.dte]);
+    setMaxDte([cfg.dte, ...cfg.legs.map(L => L.dte || 0)]);
     text = resultText(run(sym, cfg), cfg);
   }
   console.log(text);

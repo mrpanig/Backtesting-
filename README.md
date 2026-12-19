@@ -66,6 +66,13 @@ stehen nur als `av_iv`/`av_delta` daneben. Daten ab 2025-01-01 liegen getrennt i
 
 ## Änderungsprotokoll
 
+### 2026-12-19 – Trendfilter, Calendar-Beine, erweiterter Bericht
+- Neue Einstellung `trendSma` (Feld „Trendfilter SMA“): 0 = aus; N > 0 = nur Einstieg bei Schluss > SMA N, N < 0 = nur bei Schluss < SMA |N|. Gezählt als übersprungen „Trend“.
+- Beine können eine eigene Laufzeit `dte` haben (Calendar/Diagonal, im Beine-Editor „Eigene Laufzeit Tage“). Ausstiegsregeln und Verfall beziehen sich auf das kürzeste Bein; verfallene Beine werden zum inneren Wert abgerechnet, längere zu Marktkursen (Kette oder Modell) geschlossen. Auszahlungsprofil bewertet längere Beine mit Restzeitwert. Bei gemischten Laufzeiten keine Begrenzung über `optBounds`, Kapitalbedarf nur geschätzt.
+- `tools/bt.js`: Bericht für alle Varianten um „Kosten und Risiko je Variante“ ($ je Kontrakt: Kapital Median/Max, schlechtester Trade, Prämie Ausführung/Mitte, Gebühren, Gewinnziel mit Verlust; p.a. bei bidask und mid) und „Drawdown in Stressfenstern“ ergänzt; Teilzeiträume mit DD und Sharpe gegen Halten.
+- Korrektur `tools/av_load.js`: Verfälle, die auf einen Samstag (Standard-Verfall vor 2015) oder einen Feiertag fallen, werden auf den letzten Handelstag davor gelegt (höchstens 3 Tage). Vorher rechnete die Engine erst am folgenden Montag ab. Betrifft Alpha-Vantage-Läufe vor 2015; frühere Berichte damit gegebenenfalls neu rechnen.
+- Tests: Demo-Daten mit festem Enddatum (zwei datumsabhängig fehlschlagende Tests behoben); neue Tests für Trendfilter, Calendar und Aktien-Bein mit `sizing` pct.
+
 ### 2026-12-17 – Alpha-Vantage-Daten im Kommandozeilen-Tester
 - `tools/bt.js` kennt die Quelle `av`: im Testauftrag `"quelle": "av"`, im Einzellauf `--quelle av`. `av_load.engineData()` setzt die Tagesdateien in das Engine-Format um: tägliche Ketten (nur Standardkontrakte, Verfälle bis knapp über der größten `dte`), eigene IV/Delta, Splits rückwirkend bereinigt wie bei DoltHub, Dividenden, Quartalszahlen, Zinsen; Tages-IV = ATM-IV um 30 Tage aus den eigenen Werten. Daten ab 2025-01-01 nur mit `--holdout` auf der Kommandozeile; Zeiträume oder `endDate` im Holdout ohne Schalter brechen ab. Kopfzeile und Hinweis nennen die Quelle und den Holdout-Status. App und Engine unverändert.
 - Gegenprobe 2019-03 bis 2024 gegen DoltHub: Kaufen & Halten identisch (SPY, AAPL, NVDA, KO, XLF; Splits korrekt). Bei Ausführung zur Mitte nahezu gleiche Ergebnisse; zu Bid/Ask fällt Alpha Vantage bei KO und XLF schwächer aus, weil dort jeder Ausstieg zu echten Kursen erfolgt statt mit geschätztem Spread aus der wöchentlichen DoltHub-Kette.
