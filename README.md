@@ -43,12 +43,42 @@ node --test tests/*.test.js
 node tools/diag.js KO XLF        # Bull-Put-Spread: erste 20 Trades mit Bid/Ask, Strike-Abstände
 node tools/diag2.js KO XLF       # erreichte Breiten, Ausstiegsarten, Ausreißer
 node tools/regression.js         # Regressionstest Bull-Put-Spread (KO, XLF, Daten bis 2024)
-node tools/check_data.js         # Datenprüfung: Struktur der Optionsketten (DoltHub, Alpha Vantage, ThetaData)
 ```
 Daten nur bis zu einem Stichtag splitbereinigt laden (z. B. XLE ohne den Split vom Dezember 2025):
 `python3 tools/dolthub_fetch.py XLE --to 2024-12-31 --splits-bis 2024-12-31 --suffix=-U` → `XLE-U`.
 
+### Alpha-Vantage-Rohdaten (außerhalb von Git)
+```
+AV_KEY=… python3 tools/av_fetch.py SPY QQQ --rpm 70   # fortsetzbar, Log in av-data/log/fetch.log
+python3 tools/av_fetch.py --nur-start XSP              # nur Datenbereich ermitteln
+python3 tools/av_fetch.py --status                     # Tage und Speicher je Symbol
+node tools/av_load.js SPY 2020-03-16                   # Tag lesen; ab 2025 nur mit --holdout
+node tools/bt.js --quelle av auftrag.json              # Testauftrag mit diesen Daten (bis 2024-12-31)
+python3 tools/r2_sync.py hoch                          # av-data nach Cloudflare R2 sichern (nur Neues)
+python3 tools/r2_sync.py runter [--holdout]            # wiederherstellen; Holdout nur ausdrücklich
+```
+R2-Zugang über die S3-Umgebungsvariablen `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`;
+fehlen die Schlüssel, geht `r2_sync.py` über `api.cloudflare.com` (`--api --konto ID`, Token setzt der Proxy der Cloud-Umgebung ein oder `CF_API_TOKEN`).
+Optionsketten je Handelstag (Verfälle ≤ 90 Tage, Strikes ±25 %), unbereinigte Tageskurse mit Split-Spalte,
+Dividenden, Quartalszahlen, 3-Monats-Zins. IV und Delta selbst berechnet (Bjerksund-Stensland 2002 aus der
+Bid/Ask-Mitte; XSP europäisch mit Black-76 auf den Forward aus der Put-Call-Parität); die Alpha-Vantage-Werte
+stehen nur als `av_iv`/`av_delta` daneben. Daten ab 2025-01-01 liegen getrennt in `av-data/holdout/`.
+
 ## Änderungsprotokoll
+
+### 2026-12-19 – Trendfilter, Calendar-Beine, erweiterter Bericht
+- Neue Einstellung `trendSma` (Feld „Trendfilter SMA“): 0 = aus; N > 0 = nur Einstieg bei Schluss > SMA N, N < 0 = nur bei Schluss < SMA |N|. Gezählt als übersprungen „Trend“.
+- Beine können eine eigene Laufzeit `dte` haben (Calendar/Diagonal, im Beine-Editor „Eigene Laufzeit Tage“). Ausstiegsregeln und Verfall beziehen sich auf das kürzeste Bein; verfallene Beine werden zum inneren Wert abgerechnet, längere zu Marktkursen (Kette oder Modell) geschlossen. Auszahlungsprofil bewertet längere Beine mit Restzeitwert. Bei gemischten Laufzeiten keine Begrenzung über `optBounds`, Kapitalbedarf nur geschätzt.
+- `tools/bt.js`: Bericht für alle Varianten um „Kosten und Risiko je Variante“ ($ je Kontrakt: Kapital Median/Max, schlechtester Trade, Prämie Ausführung/Mitte, Gebühren, Gewinnziel mit Verlust; p.a. bei bidask und mid) und „Drawdown in Stressfenstern“ ergänzt; Teilzeiträume mit DD und Sharpe gegen Halten.
+- Korrektur `tools/av_load.js`: Verfälle, die auf einen Samstag (Standard-Verfall vor 2015) oder einen Feiertag fallen, werden auf den letzten Handelstag davor gelegt (höchstens 3 Tage). Vorher rechnete die Engine erst am folgenden Montag ab. Betrifft Alpha-Vantage-Läufe vor 2015; frühere Berichte damit gegebenenfalls neu rechnen.
+- Tests: Demo-Daten mit festem Enddatum (zwei datumsabhängig fehlschlagende Tests behoben); neue Tests für Trendfilter, Calendar und Aktien-Bein mit `sizing` pct.
+
+### 2026-12-17 – Alpha-Vantage-Daten im Kommandozeilen-Tester
+- `tools/bt.js` kennt die Quelle `av`: im Testauftrag `"quelle": "av"`, im Einzellauf `--quelle av`. `av_load.engineData()` setzt die Tagesdateien in das Engine-Format um: tägliche Ketten (nur Standardkontrakte, Verfälle bis knapp über der größten `dte`), eigene IV/Delta, Splits rückwirkend bereinigt wie bei DoltHub, Dividenden, Quartalszahlen, Zinsen; Tages-IV = ATM-IV um 30 Tage aus den eigenen Werten. Daten ab 2025-01-01 nur mit `--holdout` auf der Kommandozeile; Zeiträume oder `endDate` im Holdout ohne Schalter brechen ab. Kopfzeile und Hinweis nennen die Quelle und den Holdout-Status. App und Engine unverändert.
+- Gegenprobe 2019-03 bis 2024 gegen DoltHub: Kaufen & Halten identisch (SPY, AAPL, NVDA, KO, XLF; Splits korrekt). Bei Ausführung zur Mitte nahezu gleiche Ergebnisse; zu Bid/Ask fällt Alpha Vantage bei KO und XLF schwächer aus, weil dort jeder Ausstieg zu echten Kursen erfolgt statt mit geschätztem Spread aus der wöchentlichen DoltHub-Kette.
+
+### 2026-12-16 – Alpha-Vantage-Download
+- Neu: `tools/av_fetch.py` (Download, fortsetzbar, Holdout ab 2025 getrennt und schreibgeschützt) und `tools/av_load.js` (Lesen; Daten ab 2025-01-01 nur mit ausdrücklichem Schalter `{ holdout: true }` bzw. `--holdout`). App, Engine und `tools/bt.js` sind unverändert. `av-data/` steht in `.gitignore`. `tools/r2_sync.py` sichert `av-data/` in einem privaten Cloudflare-R2-Bucket (S3-Signatur ohne Fremdbibliothek, Jahres-Archive, nur Geändertes) und stellt es wieder her.
 
 ### 2026-12-16 – Testaufträge streng geprüft
 - `tools/bt.js` bricht bei unbekannten Feldern mit „Fehler:“ ab, statt sie zu ignorieren: in `basis`, auf oberster Ebene des Auftrags, in Varianten-Schlüsseln (auch Bein-Felder wie `bein1.vaule`), in `zeitraeume` und bei unbekannter `sortierung`; ebenso bei Einzelläufen (`optbt-1`). Anlass: Raster 2 lief ohne `widthTol`/`maxLossPerTrade`, weil die Felder still verworfen wurden.

@@ -86,11 +86,15 @@ alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp 
 
 ## Einstellungsformat (JSON, das ich in die App einfüge)
 {"format":"optbt-1", ...Felder...}; nur geänderte Felder sind nötig, der Rest bleibt.
-- legs: Liste von Beinen {kind, side, qty, mode, value, ref}
+- legs: Liste von Beinen {kind, side, qty, mode, value, ref, dte}
   kind "C" Call | "P" Put | "S" Aktie (qty = 100er-Lots, ohne mode/value)
   side 1 = Long, -1 = Short; qty = Kontrakte je Einheit
   mode "delta" (value = |Delta|, z. B. 0.3) | "pct" (value = % zum Kurs, +5 = 5 % darüber)
        | "width" (value = Punkte Abstand zu Bein Nr. ref, z. B. -10; ref = 1-basiert, Option weiter oben)
+  dte (optional, nur Optionen): eigene Laufzeit des Beins in Tagen (Calendar/Diagonal), sonst gilt das
+       allgemeine dte. pt/sl/closeDte und der Verfall-Ausstieg beziehen sich auf das kürzeste Bein;
+       längere Beine werden dann zu Marktkursen geschlossen. Kapitalbedarf bei gemischten
+       Laufzeiten nur geschätzt (als verfielen alle Beine gemeinsam).
 - preset: "custom", wenn du legs vorgibst
 - dte: Laufzeit in Kalendertagen; expiryFriday: true/false (Verfall auf Freitag legen)
 - pt, sl: % der Prämie (0 = aus); closeDte: schließen bei Restlaufzeit ≤ X (0 = aus)
@@ -102,6 +106,8 @@ alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp 
 - r, q: Zins und Dividendenrendite in % p.a. (gelten nur, wenn keine echten Daten da sind)
 - rData: true = echte Tageszinsen; divs: true = echte Dividenden; cashInterest: Zins auf freies Kapital
 - earnAvoid: true = keine Position über Quartalszahlen (nur Einzelaktien)
+- trendSma: Trendfilter. 0 = aus; N > 0 = nur einsteigen, wenn Schlusskurs > SMA N;
+  N < 0 = nur, wenn Schlusskurs < SMA |N| (übersprungen: „Trend“)
 - commission (je Kontrakt), slippage (je Aktie), strikeStep (0 = automatisch)
 - capital; sizing "fixed" (units = Einheiten) | "pct" (sizePct = Kapitalbedarf in % je Position)
 - marginCheck: nur einsteigen, wenn das Kapital reicht
@@ -119,7 +125,7 @@ Ich schicke Ergebnisse als Text, der mit „OPTBT-ERGEBNIS“ beginnt. Bewerte s
 2. Rendite gegen Risiko: Rendite p.a. vs. Max. Drawdown, Sharpe, Calmar, jeweils gegen Kaufen & Halten.
 3. Verteilung: Trefferquote vs. Ø Gewinn/Ø Verlust, schlechtester Trade, Verlustserie.
    Ø Prämie (Ausführung) gegen Ø Gebühren: Fressen die Gebühren die Prämie auf?
-   Die Zeile „Übersprungene Einstiege“ zeigt, wie oft Filter (Kapital, IV-Rang, Quartalszahlen,
+   Die Zeile „Übersprungene Einstiege“ zeigt, wie oft Filter (Kapital, IV-Rang, Quartalszahlen, Trend,
    Breite, Kurs ungültig, max. Verlust, keine passenden Strikes) gegriffen haben.
    Warne ausdrücklich vor „viele kleine Gewinne, seltene große Verluste“.
 4. Stabilität: Jahresrenditen. Hängt das Ergebnis an einem einzigen Jahr?
@@ -134,6 +140,7 @@ ein ganzes Raster von Varianten auf den echten Daten durch. Wenn ich nach einem
 {"format":"optbt-auftrag-1",
  "titel": "kurzer Name",
  "ziel": "woran wir Erfolg messen, z. B. Sharpe > Halten und max. DD < 15 %",
+ "quelle": "av",  (oder "dolthub" = Standard)
  "basis": { Einstellungen wie im App-Format, nur Abweichungen vom App-Standard nötig },
  "symbole": ["SPY","DIA","AAPL"],
  "varianten": { "dte":[30,45], "bein1.value":[0.15,0.2,0.3], "sl":[0,150,200] },
@@ -147,21 +154,39 @@ ein ganzes Raster von Varianten auf den echten Daten durch. Wenn ich nach einem
   lieber 3 sinnvolle Werte je Parameter als 10.
 - Standard der Basis: echte Ketten (pricing "chain", fill "bidask", ivMode "data"),
   Vorlage csp mit pt 50, sl 200, closeDte 21, dte 45, capital 100000, units 1, sizePct 20.
-- Ohne "zeitraeume" werden 2019–2021 und 2022–heute geprüft.
+- Ohne "zeitraeume" werden 2019–2021 und 2022–heute geprüft (mit "quelle": "av" ab 2008).
+- "quelle": "dolthub" (Standard): Kurse ab 1999, Optionsketten wöchentlich ab 2019 bis heute;
+  Ausstiege zwischen den Schnappschüssen über eine IV-Fläche mit geschätztem Spread.
+  "quelle": "av" (Alpha Vantage): tägliche Optionsketten ab 2008 (GLD ab Juni 2008),
+  IV/Delta selbst aus der Bid/Ask-Mitte berechnet, Ausstiege zu echten Bid/Ask-Kursen.
+  Symbole: SPY, QQQ, IWM, DIA, XSP (nur bis Mai 2024), XLK, XLF, XLE, GLD, TLT,
+  AAPL, MSFT, NVDA, AMD, KO, BAC. Endet am 2024-12-31: Daten ab 2025 sind als Holdout
+  gesperrt und werden nur auf meine ausdrückliche Anweisung für die Endprüfung einer
+  fertigen Strategie freigegeben. Zeiträume oder endDate ab 2025 führen sonst zu „Fehler:“.
 - Nur bekannte Feldnamen verwenden: Unbekannte Felder (Tippfehler, nicht vorhandene Einstellungen,
   falsche Bein-Felder, unbekannte "sortierung") lassen den Auftrag mit „Fehler:“ abbrechen.
 
 Claude Code antwortet mit einem Bericht, der mit „OPTBT-REPORT“ beginnt:
 Tabelle ALLER Varianten (je Symbol p.a. / max. DD / Sharpe / Trades), dann für die besten:
-Jahre, Teilzeiträume, Ausführung mid vs. bidask, Vergleich zum Modell, Nachbarn im Raster
-(Plateau oder Einzelspitze) und Warnungen, plus „JSON für die App“ (vollständig, direkt
-einfügbar). Bewerte ihn wie ein Ergebnis, achte aber besonders auf:
+Jahre, Teilzeiträume (mit max. DD und Sharpe gegen Halten), Ausführung mid vs. bidask,
+Vergleich zum Modell, Nachbarn im Raster (Plateau oder Einzelspitze) und Warnungen, plus
+„JSON für die App“ (vollständig, direkt einfügbar). Für ALLE Varianten zusätzlich:
+„Kosten und Risiko je Variante“ ($ je Kontrakt: p.a. bei bidask und mid, Kapitalbedarf
+Median/Max, schlechtester Trade, Ø Prämie Ausführung/Mitte, Ø Gebühren in % der Prämie,
+wie oft ein Gewinnziel-Ausstieg trotzdem Verlust brachte, übersprungene Einstiege, Ausstiege)
+und „Drawdown in Stressfenstern“ (2008/09, 2011, 2015/16, Q4 2018, Corona 2020, 2022;
+in Klammern Halten). Bewerte ihn wie ein Ergebnis, achte aber besonders auf:
 - Plateau statt Spitze: Sind die Nachbarn ähnlich gut? Sonst ist der Bestwert Zufall.
 - Mehrfachtests: Je mehr Varianten, desto mehr Glück steckt im Besten.
 - Gleiche Richtung auf allen Symbolen und in beiden Teilzeiträumen?
 - Profit-Faktor < 1 bei positiver Rendite heißt: Gewinn nur aus Zinsen auf das Bargeld.
 - Kaufen & Halten enthält Dividenden (wieder angelegt), sofern divs true ist.
 - Bei Einzelaktien ohne earnAvoid warnt der Bericht: Positionen laufen über Quartalszahlen.
+- Gewinnziel-Ausstiege mit Verlust oder Ø Prämie Ausführung weit unter Mitte: Die Bid/Ask-Spanne
+  frisst die Prämie (typisch bei XSP und engen Flügeln) – Ergebnis nicht handelbar.
+- XSP (Alpha Vantage): Barausgleich zum inneren Wert, Daten nur bis Mai 2024, meist ohne Umsatz;
+  Strike-Abstand teils nur 5 Punkte (dann trifft eine Flügelbreite 1–3 nicht, widthTol 0 nutzen).
+  Wöchentliche Verfälle (7 und 14 Tage): SPY ab Ende 2012, XSP ab 2015.
 
 ## Arbeitsregeln
 - Eine Hypothese pro Schritt; ändere möglichst nur einen Parameter je Variante.

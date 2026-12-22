@@ -2,6 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const E = require('../docs/engine.js');
+// Demodaten mit festem Enddatum, damit die Tests nicht vom heutigen Datum abhängen
+const demo = (o) => E.demoData({ end: '2026-12-16', ...o });
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg || ''} ${a} != ${b}`);
 
@@ -36,7 +38,7 @@ test('CSV: Yahoo- und deutsches Format', () => {
 });
 
 test('Backtest läuft für alle Vorlagen ohne Fehler und Geld bleibt erhalten', () => {
-  const data = E.demoData({ years: 5, seed: 7 });
+  const data = demo({ years: 5, seed: 7 });
   const strategies = {
     shortPut: [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }],
     ironCondor: [
@@ -58,7 +60,7 @@ test('Backtest läuft für alle Vorlagen ohne Fehler und Geld bleibt erhalten', 
 });
 
 test('Ohne Kosten: gekaufter ATM-Straddle bis Verfall = innerer Wert', () => {
-  const data = E.demoData({ years: 2, seed: 3 });
+  const data = demo({ years: 2, seed: 3 });
   const res = E.backtest(data, {
     legs: [{ kind: 'C', side: 1, qty: 1, mode: 'pct', value: 0 }, { kind: 'P', side: 1, qty: 1, mode: 'width', value: 0, ref: 1 }],
     pt: 0, sl: 0, commission: 0, slippage: 0
@@ -82,7 +84,7 @@ test('Kapitalbedarf: Cash-Secured Put, Spread, Covered Call, Long Call', () => {
 });
 
 test('Mehrere Positionen, Positionsgröße und Kapitalprüfung', () => {
-  const data = E.demoData({ years: 4, seed: 11 });
+  const data = demo({ years: 4, seed: 11 });
   const legs = [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }];
   const one = E.backtest(data, { legs, maxPos: 1, cashInterest: false });
   const many = E.backtest(data, { legs, maxPos: 4, entryWeekday: 1, pt: 0, sl: 0, capital: 1e6, cashInterest: false });
@@ -99,7 +101,7 @@ test('Mehrere Positionen, Positionsgröße und Kapitalprüfung', () => {
 });
 
 test('IV-Rang-Filter reduziert Einstiege', () => {
-  const data = E.demoData({ years: 6, seed: 5 });
+  const data = demo({ years: 6, seed: 5 });
   const legs = [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }];
   const all = E.backtest(data, { legs });
   const hi = E.backtest(data, { legs, ivrMin: 50 });
@@ -107,7 +109,7 @@ test('IV-Rang-Filter reduziert Einstiege', () => {
 });
 
 test('Payoff-Vorschau: Bull-Put-Spread', () => {
-  const data = E.demoData({ years: 2, seed: 9 });
+  const data = demo({ years: 2, seed: 9 });
   const pv = E.preview(data, { legs: [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }, { kind: 'P', side: 1, qty: 1, mode: 'width', value: -10, ref: 1 }] });
   near(pv.maxProfit, pv.premium, 1e-6, 'max. Gewinn = Prämie');
   near(-pv.maxLoss, 1000 - pv.premium, 1e-6, 'max. Verlust = Breite - Prämie');
@@ -139,7 +141,7 @@ function fakeChain(data, sigma) {
 }
 
 test('Echte Kurse: Einstieg zum Bid, Verfall zum inneren Wert, Geld bleibt erhalten', () => {
-  const data = E.demoData({ years: 2, seed: 21 });
+  const data = demo({ years: 2, seed: 21 });
   data.chain = fakeChain(data, 0.2);
   const legs = [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }];
   const res = E.backtest(data, { legs, pricing: 'chain', fill: 'bidask', ivMode: 'fixed', ivFixed: 20, dte: 30, pt: 0, sl: 0, closeDte: 0, cashInterest: false, commission: 0.65 });
@@ -156,7 +158,7 @@ test('Echte Kurse: Einstieg zum Bid, Verfall zum inneren Wert, Geld bleibt erhal
 });
 
 test('Echte Kurse zur Mitte ≈ Modell, Bid/Ask kostet den Spread', () => {
-  const data = E.demoData({ years: 3, seed: 4 });
+  const data = demo({ years: 3, seed: 4 });
   data.chain = fakeChain(data, 0.2);
   const base = { legs: [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }], ivMode: 'fixed', ivFixed: 20, dte: 30, pt: 50, sl: 200, commission: 0, slippage: 0, cashInterest: false };
   const mid = E.backtest(data, { ...base, pricing: 'chain', fill: 'mid' });
@@ -177,15 +179,15 @@ test('IV aus Daten und CSV mit IV-Spalte', () => {
   const d = E.parseCSV('date,close,iv\n2024-01-02,100,\n2024-01-03,101,0.2\n2024-01-04,102,\n2024-01-05,101,25\n');
   assert.ok(Number.isNaN(d.iv[0]));
   near(d.iv[1], 0.2, 1e-12); near(d.iv[3], 0.25, 1e-12);
-  const data = E.demoData({ years: 2, seed: 2 });
+  const data = demo({ years: 2, seed: 2 });
   data.iv = data.close.map((_, i) => i % 3 ? NaN : 0.18);
   const pv = E.preview(data, { ivMode: 'data' });
   near(pv.sigma, 0.18, 1e-12);
-  assert.throws(() => E.backtest(E.demoData({ years: 1 }), { ivMode: 'data' }), /keine implizite Volatilität/);
+  assert.throws(() => E.backtest(demo({ years: 1 }), { ivMode: 'data' }), /keine implizite Volatilität/);
 });
 
 test('Dividenden: Halten mit wieder angelegten Dividenden, Aktien-Bein erhält sie', () => {
-  const data = E.demoData({ years: 2, seed: 3 });
+  const data = demo({ years: 2, seed: 3 });
   data.div = data.close.map((_, i) => i % 63 === 30 ? 1 : 0);
   const cfg = { legs: [{ kind: 'S', side: 1, qty: 1 }], dte: 30, cashInterest: false, commission: 0, slippage: 0 };
   const a = E.backtest(data, { ...cfg, divs: false });
@@ -197,7 +199,7 @@ test('Dividenden: Halten mit wieder angelegten Dividenden, Aktien-Bein erhält s
 });
 
 test('Echte Zinsen: Tageszins statt festem r für das Bargeld', () => {
-  const data = E.demoData({ years: 2, seed: 4 });
+  const data = demo({ years: 2, seed: 4 });
   const csv = 'date,r\n' + E.fmtDate(data.dates[0]) + ',0\n';
   E.attachRates(data, csv);
   assert.strictEqual(data.rate.length, data.dates.length);
@@ -212,7 +214,7 @@ test('Echte Zinsen: Tageszins statt festem r für das Bargeld', () => {
 });
 
 test('Quartalszahlen: keine Position über einen Zahlentermin', () => {
-  const data = E.demoData({ years: 3, seed: 5 });
+  const data = demo({ years: 3, seed: 5 });
   data.earn = data.close.map((_, i) => i % 63 === 40);
   const cfg = { legs: [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }], dte: 30, pt: 0, sl: 0 };
   const free = E.backtest(data, cfg);
@@ -250,7 +252,7 @@ function wideChain(data, w) {
 const bpsLegs = (width) => [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }, { kind: 'P', side: 1, qty: 1, mode: 'width', value: width, ref: 1 }];
 
 test('Spread: Verlust nie größer als Breite + Gebühren, Kapital nie negativ, Drawdown ≤ 100 %', () => {
-  const data = E.demoData({ years: 4, seed: 8 });
+  const data = demo({ years: 4, seed: 8 });
   data.chain = wideChain(data, 0.6);
   const res = E.backtest(data, { legs: bpsLegs(-5), pricing: 'chain', fill: 'bidask', ivMode: 'fixed', ivFixed: 25, dte: 30, pt: 50, sl: 0, closeDte: 7,
     capital: 1500, sizing: 'fixed', units: 1, commission: 1.05, cashInterest: false });
@@ -266,7 +268,7 @@ test('Spread: Verlust nie größer als Breite + Gebühren, Kapital nie negativ, 
 });
 
 test('Kein Kreditspread mit Lastschrift: ungültige Kurse werden übersprungen', () => {
-  const data = E.demoData({ years: 2, seed: 3 });
+  const data = demo({ years: 2, seed: 3 });
   data.chain = wideChain(data, 3);
   const res = E.backtest(data, { legs: bpsLegs(-5), pricing: 'chain', fill: 'bidask', ivMode: 'fixed', ivFixed: 25, dte: 30, pt: 0, sl: 0 });
   assert.ok(res.stats.skippedQuote > 0);
@@ -274,7 +276,7 @@ test('Kein Kreditspread mit Lastschrift: ungültige Kurse werden übersprungen',
 });
 
 test('widthTol 0: nur exakt erreichte Breite; maxLossPerTrade begrenzt den Einstieg', () => {
-  const data = E.demoData({ years: 2, seed: 11 });
+  const data = demo({ years: 2, seed: 11 });
   data.chain = fakeChain(data, 0.25);
   const base = { pricing: 'chain', fill: 'bidask', ivMode: 'fixed', ivFixed: 25, dte: 30, pt: 0, sl: 0, commission: 1, sizing: 'fixed', units: 1 };
   const odd = E.backtest(data, { ...base, legs: bpsLegs(-7), widthTol: 0 });
@@ -292,4 +294,73 @@ test('widthTol 0: nur exakt erreichte Breite; maxLossPerTrade begrenzt den Einst
   const lim = Math.max(...five.trades.map(t => t.maxLoss)) - 1;
   const some = E.backtest(data, { ...base, legs: bpsLegs(-5), widthTol: 0, maxLossPerTrade: lim });
   assert.ok(some.trades.every(t => t.maxLoss <= lim) && some.stats.skippedMaxLoss > 0);
+});
+
+test('Trendfilter trendSma: nur über (N > 0) bzw. unter (N < 0) dem gleitenden Durchschnitt einsteigen', () => {
+  const data = demo({ years: 4, seed: 13 });
+  const legs = [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }];
+  const base = { legs, ivMode: 'fixed', ivFixed: 20, dte: 30, pt: 0, sl: 0, closeDte: 0, maxPos: 1 };
+  const sma = (i, n) => i < n - 1 ? NaN : data.close.slice(i - n + 1, i + 1).reduce((a, b) => a + b, 0) / n;
+  const idx = (d) => data.dates.findIndex(t => E.fmtDate(t) === d);
+  const aus = E.backtest(data, base);
+  const up = E.backtest(data, { ...base, trendSma: 50 });
+  const down = E.backtest(data, { ...base, trendSma: -50 });
+  assert.strictEqual(aus.stats.skippedTrend, 0);
+  assert.ok(up.trades.length > 0 && down.trades.length > 0);
+  assert.ok(up.stats.skippedTrend > 0 && down.stats.skippedTrend > 0);
+  for (const t of up.trades) { const i = idx(t.entry); assert.ok(data.close[i] > sma(i, 50), t.entry); }
+  for (const t of down.trades) { const i = idx(t.entry); assert.ok(data.close[i] < sma(i, 50), t.entry); }
+  // in den ersten 49 Tagen gibt es keinen Durchschnitt: kein Einstieg
+  assert.ok(up.trades.every(t => idx(t.entry) >= 49) && down.trades.every(t => idx(t.entry) >= 49));
+  assert.ok(E.skipReasons(up.stats).some(([k, v]) => k === 'Trend' && v === up.stats.skippedTrend));
+});
+
+test('Calendar: eigene Laufzeit je Bein, Position endet mit dem kürzesten Bein', () => {
+  const calLegs = [{ kind: 'C', side: -1, qty: 1, mode: 'delta', value: 0.5 }, { kind: 'C', side: 1, qty: 1, mode: 'width', value: 0, ref: 1, dte: 60 }];
+  // Modell
+  const data = demo({ years: 3, seed: 17 });
+  const res = E.backtest(data, { legs: calLegs, ivMode: 'fixed', ivFixed: 20, dte: 30, pt: 0, sl: 0, closeDte: 0, expiryFriday: false, cashInterest: false, commission: 0 });
+  assert.ok(res.trades.length > 5);
+  for (const t of res.trades) {
+    assert.strictEqual(t.legs[0].K, t.legs[1].K, 'gleicher Strike');
+    assert.strictEqual(t.legs[0].expiry, undefined, 'kurzes Bein = Positionsverfall');
+    assert.strictEqual(Math.round((E.parseDate(t.legs[1].expiry) - E.parseDate(t.expiry)) / E.DAY_MS), 30, 'langes Bein 30 Tage später');
+    assert.ok((E.parseDate(t.exit) - E.parseDate(t.expiry)) / E.DAY_MS <= 3 || t.reason === 'Testende', 'endet mit dem kurzen Bein (Wochenende: nächster Handelstag)');
+    if (t.reason === 'Verfall') {
+      const S = t.Sexit, K = t.legs[0].K;
+      near(t.legs[0].exit, Math.max(0, S - K), 1e-9, 'kurzes Bein zum inneren Wert');
+      assert.ok(t.legs[1].exit > Math.max(0, S - K), 'langes Bein mit Zeitwert');
+    }
+  }
+  // Long-Calendar: max. Verlust = gezahlte Prämie
+  for (const t of res.trades) near(t.maxLoss, -t.fillPremium + 0, 1e-6, t.entry);
+  // echte Ketten (14/30/60 Tage): Beine aus verschiedenen Verfällen, Abrechnung des langen Beins zum Marktpreis
+  data.chain = fakeChain(data, 0.2);
+  const ch = E.backtest(data, { legs: calLegs, pricing: 'chain', fill: 'mid', slippage: 0, ivMode: 'fixed', ivFixed: 20, dte: 30, pt: 0, sl: 0, closeDte: 1, cashInterest: false, commission: 0 });
+  assert.ok(ch.trades.length > 5);
+  for (const t of ch.trades) {
+    assert.ok(t.legs[1].expiry > t.expiry);
+    assert.strictEqual(t.legs[0].K, t.legs[1].K);
+  }
+  // ohne Bein-Laufzeit: alles wie bisher (ein Verfall)
+  const same = E.backtest(data, { legs: calLegs.map(({ dte, ...L }) => L), ivMode: 'fixed', ivFixed: 20, dte: 30, pt: 0, sl: 0, closeDte: 0 });
+  assert.ok(same.trades.every(t => t.legs.every(L => L.expiry === undefined)));
+});
+
+test('Aktien-Bein mit sizing pct: Einheiten aus dem Kapitalbedarf inklusive Aktie', () => {
+  const data = demo({ years: 2, seed: 19 });
+  const cfg = { ...E.PRESETS.cc.exit, legs: E.PRESETS.cc.legs, ivMode: 'fixed', ivFixed: 20, dte: 30, capital: 200000, sizing: 'pct', sizePct: 50, marginCheck: true };
+  const res = E.backtest(data, cfg);
+  assert.ok(res.trades.length > 3);
+  for (const t of res.trades) {
+    const perUnit = t.margin / t.units;
+    assert.ok(t.units >= 1);
+    assert.ok(perUnit > t.Sentry * 100 * 0.8, 'Aktie zählt zum Kapitalbedarf');
+    assert.ok(t.margin <= 0.5 * 200000 * 3, 'Größe folgt sizePct');
+  }
+  assert.ok(Math.max(...res.trades.map(t => t.units)) > 1);
+  // zu wenig Kapital für 100 Aktien: übersprungen statt 0 Einheiten
+  const klein = E.backtest(data, { ...cfg, capital: 5000 });
+  assert.strictEqual(klein.trades.length, 0);
+  assert.ok(klein.stats.skippedMargin > 0);
 });
