@@ -567,6 +567,8 @@
     const nextEarn = new Array(dates.length).fill(Infinity);
     if (earn) for (let i = dates.length - 2; i >= 0; i--) nextEarn[i] = earn[i + 1] ? i + 1 : nextEarn[i + 1];
     let skippedEarn = 0, divIncome = 0;
+    let capitalOut = null; // { date, equity }: ab diesem Tag reichte das Kapital für keinen weiteren Einstieg
+    let expiredLate = 0; // Verfall trotz closeDte > 0, weil erst am letzten Handelstag vor dem Verfall eingestiegen wurde
 
     let skippedWidth = 0, skippedQuote = 0, skippedMaxLoss = 0, skippedLegs = 0, skippedTrend = 0;
     // Trendfilter: gleitender Durchschnitt der Schlusskurse über |trendSma| Tage (NaN, solange zu wenige Tage)
@@ -582,7 +584,9 @@
       }
     }
     function tryOpen(i, equityNow, marginUsed) {
-      if (equityNow <= 0) { skippedMargin++; return null; } // Kapital aufgebraucht: kein neuer Trade
+      // Kapital reicht selbst ohne andere offene Positionen nicht: Beginn merken (ein späterer Einstieg hebt das auf)
+      const noCapital = () => { if (!capitalOut) capitalOut = { date: fmtDate(dates[i]), equity: equityNow }; };
+      if (equityNow <= 0) { skippedMargin++; noCapital(); return null; } // Kapital aufgebraucht: kein neuer Trade
       const b = buildLegs(ctx, i);
       if (!b) { if (!chain || ctx.snapAt[i]) skippedLegs++; return null; }
       // Breiten-Beine: erreichte Breite muss zum Ziel passen
@@ -620,11 +624,16 @@
       let units = cfg.units;
       if (cfg.sizing === 'pct') {
         units = mpu > 0 ? Math.floor(equityNow * cfg.sizePct / 100 / mpu) : cfg.units;
-        if (units < 1) { skippedMargin++; return null; }
+        if (units < 1) { skippedMargin++; noCapital(); return null; }
       }
       const margin = mpu * units;
       if (cfg.maxLossPerTrade > 0 && margin > cfg.maxLossPerTrade + 1e-9) { skippedMaxLoss++; return null; }
-      if (cfg.marginCheck && marginUsed + margin > equityNow) { skippedMargin++; return null; }
+      if (cfg.marginCheck && marginUsed + margin > equityNow) {
+        skippedMargin++;
+        if (margin > equityNow) noCapital(); else capitalOut = null;
+        return null;
+      }
+      capitalOut = null;
       const p = { legs: b.legs, entryIdx: i, expiry: b.exp, units, margin, S: b.S, iv: b.sigma, bounds };
       let cost = 0, fees = 0, optPrem = 0, optFill = 0;
       for (const L of p.legs) {
@@ -670,6 +679,7 @@
       if (chain) real = opts.every(L => legDone(L) || L.src === 'quote') ? 'quote' : opts.every(L => legDone(L) || L.src) ? 'surface' : false;
       if (real === 'quote') quotedExits++; else if (real === 'surface') surfaceExits++;
       if (expired) expiredExits++;
+      if (expired && cfg.closeDte > 0 && dates[p.entryIdx + 1] >= p.expiry) expiredLate++;
       trades.push({
         entry: fmtDate(dates[p.entryIdx]), exit: fmtDate(t), expiry: fmtDate(p.expiry),
         days: Math.round((t - dates[p.entryIdx]) / DAY_MS),
@@ -704,15 +714,18 @@
       for (let k = open.length - 1; k >= 0; k--) {
         const p = open[k];
         let reason = null;
+        // closeDte zählt Kalendertage; liegt der Verfall hinter einem Wochenende oder Feiertag, wird trotzdem spätestens
+        // am letzten Handelstag davor geschlossen (Montagsverfall → Freitag), notfalls ohne Kette zum geschätzten Preis
+        const lastBefore = cfg.closeDte > 0 && i + 1 < dates.length && dates[i + 1] >= p.expiry;
         if (p.expiry <= t) reason = 'Verfall';
         else if (earnTomorrow) reason = 'Quartalszahlen';
-        else if (chain && !ctx.snapAt[i] && !isLast) continue; // echte Kurse: Ausstiege nur an Tagen mit Optionskette
+        else if (chain && !ctx.snapAt[i] && !isLast && !lastBefore) continue; // echte Kurse: Ausstiege nur an Tagen mit Optionskette
         else {
           const pnl = mark(p, i, S, yearsLeft(p, t), sigmaFor(i, p)) - p.entryValue;
           const dte = Math.round((p.expiry - t) / DAY_MS);
           if (cfg.pt > 0 && p.basis > 0 && pnl >= cfg.pt / 100 * p.basis) reason = 'Gewinnziel';
           else if (cfg.sl > 0 && p.basis > 0 && pnl <= -cfg.sl / 100 * p.basis) reason = 'Stop-Loss';
-          else if (cfg.closeDte > 0 && dte <= cfg.closeDte) reason = 'DTE-Ausstieg';
+          else if (cfg.closeDte > 0 && (dte <= cfg.closeDte || lastBefore)) reason = 'DTE-Ausstieg';
           else if (isLast) reason = 'Testende';
         }
         if (reason) { closePos(p, i, reason); open.splice(k, 1); }
@@ -754,7 +767,7 @@
     const rf = eqDates.map((t, k) => k ? Math.exp(rr[i0 + k - 1] * (t - eqDates[k - 1]) / DAY_MS / YEAR_DAYS) - 1 : 0);
     const stats = computeStats(cfg.capital, eqDates, equity, bench, trades, totalFees, rf);
     Object.assign(stats, {
-      skippedWidth, skippedQuote, skippedMaxLoss, skippedLegs, skippedTrend, expiredExits,
+      skippedWidth, skippedQuote, skippedMaxLoss, skippedLegs, skippedTrend, expiredExits, expiredLate, capitalOut,
       avgFillPremium: trades.length ? trades.reduce((a, t) => a + t.fillPremium, 0) / trades.length : NaN,
       avgFees: trades.length ? trades.reduce((a, t) => a + t.fees, 0) / trades.length : NaN
     });
@@ -907,12 +920,22 @@
     return [['Kapital', s.skippedMargin], ['IV-Rang', s.skippedIvr], ['Quartalszahlen', s.skippedEarn], ['Breite', s.skippedWidth],
       ['Kurs ungültig', s.skippedQuote], ['max. Verlust', s.skippedMaxLoss], ['keine passenden Strikes', s.skippedLegs], ['Trend', s.skippedTrend || 0]];
   }
+  // Hinweise zu aufgebrauchtem Kapital und zu Verfällen trotz closeDte, für App und tools/bt.js (leer = nichts zu melden)
+  function runNotes(s, cfg) {
+    const out = [];
+    if (s.capitalOut) out.push(`Kapital reicht ab ${s.capitalOut.date} nicht mehr für einen Einstieg (Stand ${s.capitalOut.equity.toFixed(2)})`);
+    if (cfg.closeDte > 0 && s.expiredExits) {
+      const other = s.expiredExits - s.expiredLate;
+      out.push(`Verfall trotz closeDte ${cfg.closeDte}: ${s.expiredExits} Trades – Einstieg erst am letzten Handelstag vor dem Verfall ${s.expiredLate}` + (other ? `, Lücke in den Kursdaten ${other}` : ''));
+    }
+    return out;
+  }
   // Ausstiege nach Bewertung: exakt notiert, Verfall, IV-Fläche, Modell
   function exitKinds(s) {
     return { exakt: s.quotedExits - s.expiredExits, Verfall: s.expiredExits, 'IV-Fläche': s.surfaceExits, Modell: s.trades - s.quotedExits - s.surfaceExits };
   }
 
-  const api = { skipReasons, exitKinds, bs, normCdf, normInv, strikeForDelta, rollingHV, autoStrikeStep, backtest, preview, marginPerUnit, optBounds, payoffAt, demoData, parseCSV, attachRates, parseDate, fmtDate, DEFAULTS, DAY_MS, PRESETS, describeLegs };
+  const api = { runNotes, skipReasons, exitKinds, bs, normCdf, normInv, strikeForDelta, rollingHV, autoStrikeStep, backtest, preview, marginPerUnit, optBounds, payoffAt, demoData, parseCSV, attachRates, parseDate, fmtDate, DEFAULTS, DAY_MS, PRESETS, describeLegs };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.OptEngine = api;
 })(typeof window !== 'undefined' ? window : this);

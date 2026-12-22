@@ -70,6 +70,10 @@ alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp 
 - Ein- und Ausstieg zum Tagesschluss. Gebühr je Kontrakt und Slippage je Aktie werden abgezogen.
 - Ausstieg: Gewinnziel (pt) bzw. Stop-Loss (sl) in % der Eröffnungsprämie, Schließen bei
   Restlaufzeit ≤ closeDte, sonst Verfall (Abrechnung zum inneren Wert).
+  closeDte zählt Kalendertage. Bei closeDte > 0 wird außerdem spätestens am letzten Handelstag vor
+  dem Verfall geschlossen (Montagsverfall → Freitag, Feiertage beachtet; ohne Kette an diesem Tag
+  zum geschätzten Preis). closeDte 0 = bis zum Verfall halten. Einzige Ausnahme: Wer erst am letzten
+  Handelstag vor dem Verfall einsteigt, landet trotzdem im Verfall; das meldet der Bericht mit Anzahl.
 - Kapitalbedarf = echter maximaler Verlust: schlechtestes Verfallsergebnis zu den Ausführungs-
   preisen (Bid/Ask bzw. Mitte ± Slippage) plus Gebühren für Ein- und Ausstieg. Beim Bull-Put-Spread
   also Breite × 100 − Gutschrift + Gebühren. Short Puts gelten als voll gedeckt, ungedeckte Calls
@@ -97,7 +101,8 @@ alles in meiner iPhone-App „Optionen-Backtest“. Antworte auf Deutsch, knapp 
        Laufzeiten nur geschätzt (als verfielen alle Beine gemeinsam).
 - preset: "custom", wenn du legs vorgibst
 - dte: Laufzeit in Kalendertagen; expiryFriday: true/false (Verfall auf Freitag legen)
-- pt, sl: % der Prämie (0 = aus); closeDte: schließen bei Restlaufzeit ≤ X (0 = aus)
+- pt, sl: % der Prämie (0 = aus); closeDte: schließen bei Restlaufzeit ≤ X Kalendertagen,
+  spätestens am letzten Handelstag vor dem Verfall (0 = aus, bis Verfall halten)
 - entryWeekday: -1 jeder Tag, 1 = Mo … 5 = Fr; waitDays: Pause nach Ausstieg
 - maxPos: max. gleichzeitige Positionen; entryGap: mind. Tage zwischen Einstiegen
 - ivrMin, ivrMax: IV-Rang-Filter 0–100 (Lage der IV im 12-Monats-Band)
@@ -175,7 +180,9 @@ Vergleich zum Modell, Nachbarn im Raster (Plateau oder Einzelspitze) und Warnung
 Median/Max, schlechtester Trade, Ø Prämie Ausführung/Mitte, Ø Gebühren in % der Prämie,
 wie oft ein Gewinnziel-Ausstieg trotzdem Verlust brachte, übersprungene Einstiege, Ausstiege)
 und „Drawdown in Stressfenstern“ (2008/09, 2011, 2015/16, Q4 2018, Corona 2020, 2022;
-in Klammern Halten). Bewerte ihn wie ein Ergebnis, achte aber besonders auf:
+in Klammern Halten; „keine Trades“ = keine Position im Fenster offen, also NICHT 0 % Risiko)
+und „Kapital aufgebraucht und Verfall trotz closeDte“ (Datum, ab dem das Kapital für keinen
+Einstieg mehr reicht; Anzahl und Grund der Verfälle). Bewerte ihn wie ein Ergebnis, achte aber besonders auf:
 - Plateau statt Spitze: Sind die Nachbarn ähnlich gut? Sonst ist der Bestwert Zufall.
 - Mehrfachtests: Je mehr Varianten, desto mehr Glück steckt im Besten.
 - Gleiche Richtung auf allen Symbolen und in beiden Teilzeiträumen?

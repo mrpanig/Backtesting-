@@ -74,3 +74,18 @@ test('Unbekannte Felder führen zum Abbruch', () => {
   // Neue Felder aus der Engine sind bekannt
   assert.ok('widthTol' in BT.APP_BASIS && 'maxLossPerTrade' in BT.APP_BASIS);
 });
+
+test('Bericht: Stressfenster ohne Trades und aufgebrauchtes Kapital', { skip: !haveData }, () => {
+  const lauf = (capital) => BT.auftrag({
+    format: 'optbt-auftrag-1', symbole: ['SPY'], varianten: { dte: [30] }, mindestTrades: 0, top: 1,
+    basis: { preset: 'csp', capital, closeDte: 1, startDate: '2019-06-03', endDate: '2020-12-31' }, zeitraeume: [{ von: '2020-01-02', bis: '2020-12-31' }]
+  });
+  const arm = lauf(1000);
+  assert.match(arm, /Corona keine Trades \(Halten \d+\.\d %\)/);
+  assert.doesNotMatch(arm, /Corona 0\.0 %/);
+  assert.match(arm, /- 1 SPY: Kapital reicht ab 2019-06-\d\d nicht mehr für einen Einstieg \(Stand 1000\.\d\d\)/);
+  assert.match(arm, /DD keine Trades .* 0 Trades, Kapital reicht ab 2020-01-\d\d nicht mehr/);
+  const reich = lauf(1000000);
+  assert.match(reich, /Corona \d+\.\d % \(Halten/);
+  assert.doesNotMatch(reich, /Kapital reicht ab/);
+});

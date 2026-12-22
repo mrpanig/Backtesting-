@@ -359,6 +359,7 @@ function resultText() {
     `Bester/schlechtester Trade: ${f2(s.bestTrade)} / ${f2(s.worstTrade)} | längste Verlustserie ${s.lossStreak} | Ø Haltedauer ${f2(s.avgDays)} Tage`,
     `Max. Kapitalbedarf: ${p1(s.maxMarginPct)} des Kapitals | Ø offene Positionen ${f2(s.avgOpen)} | Gebühren ${f2(s.fees)} | Ø Prämie (Ausführung) ${f2(s.avgFillPremium)} | Ø Gebühren je Trade ${f2(s.avgFees)}`,
     'Übersprungene Einstiege (Tage): ' + E.skipReasons(s).map(([k, v]) => `${k} ${v}`).join(', '),
+    ...E.runNotes(s, c),
     `Zinsen: ${s.ratesReal ? 'echte US-Zinsen (T-Bill 3 Monate)' : 'fest ' + c.r + ' %'} | Dividenden: ${s.benchDivs ? 'echt (Halten inkl. wieder angelegter Dividenden; Dividenden auf Aktien-Beine ' + f2(s.divIncome) + ')' : 'nicht berücksichtigt (Halten ohne Dividenden)'}`,
     'Ausstiegsgründe: ' + Object.entries(s.reasons).map(([k, v]) => `${k} ${v}`).join(', '),
     'Jahresrenditen (Strategie / Halten): ' + s.years.map(y => `${y.year}: ${p1(y.ret)} / ${p1(yb.get(y.year))}`).join('; '),
@@ -417,7 +418,7 @@ function render() {
       ${kpi('Schlechtester Trade', money(s.worstTrade), 'neg', 'Verlustserie max. ' + s.lossStreak + ' Trades')}
       ${kpi('Kapitalbedarf max.', pct(s.maxMarginPct), '', 'Ø ' + f2(s.avgOpen) + ' Pos. offen' + (s.skippedMargin ? ' · ' + s.skippedMargin + '× zu wenig Kapital' : ''))}
     </div>
-    <p class="note">${E.skipReasons(s).filter(([, v]) => v > 0).map(([k, v]) => `${nf0.format(v)} Einstiegstage ausgelassen (${esc(k)}) · `).join('')}Ø Prämie ${money(s.avgFillPremium)} · Ø Gebühren je Trade ${money(s.avgFees)} · Gebühren gesamt ${money(s.fees)} · Ø Haltedauer ${nf0.format(s.avgDays || 0)} Tage${s.divIncome ? ' · Dividenden auf Aktien ' + money(s.divIncome) : ''}.<br>Zinsen: ${s.ratesReal ? 'echte US-Zinsen' : 'fest ' + nf2.format(r.cfg.r) + ' %'} · Kaufen &amp; Halten ${s.benchDivs ? 'mit' : 'ohne'} Dividenden.</p>
+    <p class="note">${E.skipReasons(s).filter(([, v]) => v > 0).map(([k, v]) => `${nf0.format(v)} Einstiegstage ausgelassen (${esc(k)}) · `).join('')}Ø Prämie ${money(s.avgFillPremium)} · Ø Gebühren je Trade ${money(s.avgFees)} · Gebühren gesamt ${money(s.fees)} · Ø Haltedauer ${nf0.format(s.avgDays || 0)} Tage${s.divIncome ? ' · Dividenden auf Aktien ' + money(s.divIncome) : ''}.<br>Zinsen: ${s.ratesReal ? 'echte US-Zinsen' : 'fest ' + nf2.format(r.cfg.r) + ' %'} · Kaufen &amp; Halten ${s.benchDivs ? 'mit' : 'ohne'} Dividenden.${E.runNotes(s, r.cfg).map(n => '<br>' + esc(n) + '.').join('')}</p>
     <div class="chart" id="chart"><svg id="eqSvg" height="260" aria-label="Kapitalkurve"></svg><svg id="ddSvg" height="90" aria-label="Drawdown"></svg><div id="tip"></div></div>
     <div class="legend"><span style="--c:var(--acc)">Strategie</span><span style="--c:var(--bench)">Kaufen &amp; Halten ${esc(data.symbol)}</span>${compare ? '<span style="--c:var(--cmp)">Vergleich</span>' : ''}<span style="--c:var(--neg)">Drawdown Strategie</span></div>
     ${compare ? `<h3>Vergleich</h3>
