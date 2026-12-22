@@ -6,8 +6,7 @@ Berechnet KEINE Gewinne, Verluste, Profitfaktoren oder Abrechnungen.
   python3 tools/h7_stufe0.py ZIELORDNER
 
 Eingaben: av-data/vix/ (tools/vix_data.py laden), av-data/train/SPY/daily.csv (Handelstage, Zins) und, falls vorhanden,
-  av-data/vix/cboe/VIX_History.csv   VIX-Tageswerte von Cboe
-  av-data/vix/cboe/soq.csv           verfall,soq,quelle (aus den Cboe-Abrechnungsdateien)
+  av-data/vix/cboe/                  VIX-Tageswerte, soq.csv, vx/ (tools/vix_data.py cboe)
 Fehlen die Cboe-Dateien, bleiben alle davon abhängigen Angaben ausdrücklich „offen“ (nichts wird geschätzt).
 """
 import collections, csv, datetime as dt, os, random, sys
@@ -35,9 +34,8 @@ def lies_vix(pfad):
     with open(pfad, encoding='utf-8-sig') as f:
         for z in csv.DictReader(f):
             z = {(k or '').strip().upper(): v for k, v in z.items()}
-            m, t, j = z['DATE'].split('/')
-            d = f'{j}-{int(m):02d}-{int(t):02d}'
-            if V.VON <= d <= V.BIS:
+            d = V.iso(z['DATE'])
+            if d and V.VON <= d <= V.BIS:
                 out[d] = (V.zahl(z.get('OPEN')), V.zahl(z.get('CLOSE')))
     return out
 
@@ -46,7 +44,8 @@ def lies_soq(pfad):
     if not os.path.exists(pfad):
         return {}
     with open(pfad) as f:
-        return {z['verfall']: (float(z['soq']), z['quelle']) for z in csv.DictReader(f) if z['verfall'] < V.SPERRE}
+        return {z['verfall']: (float(z['soq']), z['quelle']) for z in csv.DictReader(f)
+                if z['verfall'] < V.SPERRE and z['soq']}
 
 
 # ---------------------------------------------------------------- Einstiegstag
@@ -110,7 +109,7 @@ def handelstage_bis(tag, verfall, tage):
 # ---------------------------------------------------------------- Auswertung
 def main(ziel):
     os.makedirs(ziel, exist_ok=True)
-    cboe = os.path.join(V.av_dir(), 'vix', 'cboe')
+    cboe = V.cboe_dir()
     vix, soq = lies_vix(os.path.join(cboe, 'VIX_History.csv')), lies_soq(os.path.join(cboe, 'soq.csv'))
     zins, st = V.tagesreihe(), V.status()
     tage = sorted(zins)
@@ -174,6 +173,45 @@ def main(ziel):
     woche = [x for x in gelistet if x not in monats and not any(x + ' (' in n for n in nah)]
     out(f'Übrige Verfälle, als Wochenverfall ausgeschlossen: {len(woche)}'
         + (f', {min(woche)} bis {max(woche)}' if woche else ''))
+    vxda = {d: V.vx_kurse(d) for d, _ in mv}
+    if any(vxda.values()):
+        ab = [f'{d}: letzter Tag {max(k) if k else "keine Datei"}' for d, k in vxda.items() if not k or max(k) != d]
+        out(f'Letzter Handelstag der VX-Kontraktdatei = berechneter Verfall: {len(mv) - len(ab)} von {len(mv)}')
+        for x in ab:
+            out('  Abweichung ' + x)
+    out('')
+
+    # --- B3
+    out('== B3 SOQ ==')
+    if soq and vix:
+        with open(os.path.join(cboe, 'soq.csv')) as f:
+            roh = list(csv.DictReader(f))
+        out('Abdeckung: ' + ', '.join(f'{z} {sum(zeitraum(d) == z and d in soq for d, _ in mv)}/{sum(zeitraum(d) == z for d, _ in mv)}'
+                                      for z, _, _ in ZEITRAEUME) + '; Quellen: '
+            + ', '.join(f'{q} {n}' for q, n in collections.Counter(q for _, q in soq.values()).items()))
+        beide = [(z['verfall'], float(z['archiv']), float(z['kontraktdatei'])) for z in roh if z['archiv'] and z['kontraktdatei']]
+        un = [f'{d}: Archiv {a:g}, Kontraktdatei {k:g}' for d, a, k in beide if abs(a - k) > 0.005]
+        out(f'Archiv und Kontraktdatei beide vorhanden: {len(beide)}, ungleich: {len(un)}' + (' (' + '; '.join(un) + ')' if un else ''))
+        nur = [z['verfall'] for z in roh if z['archiv'] and not z['kontraktdatei']]
+        out(f'Nur im Archiv: {len(nur)}' + (f' ({", ".join(nur)})' if nur else ''))
+        tab = [(d, soq[d][0], (vix.get(d) or (None,))[0], soq[d][1]) for d, _ in mv if d in soq]
+        with open(os.path.join(ziel, 'H7_SOQ.csv'), 'w', newline='') as f:
+            w = csv.writer(f)
+            w.writerow(['verfall', 'soq', 'vix_eroeffnung', 'differenz', 'quelle'])
+            w.writerows([d, s, '' if o is None else o, '' if o is None else round(s - o, 2), q] for d, s, o, q in tab)
+        for z, _, _ in ZEITRAEUME:
+            df = [(s - o, d) for d, s, o, _ in tab if o is not None and zeitraum(d) == z]
+            if df:
+                g = max(df, key=lambda x: abs(x[0]))
+                out(f'  {z}: SOQ minus VIX-Eröffnung: Mittel {sum(x for x, _ in df) / len(df):+.2f}, mittlerer Betrag '
+                    f'{sum(abs(x) for x, _ in df) / len(df):.2f}, größte {g[0]:+.2f} am {g[1]}')
+        gl = sum(1 for d, q in vix.items() if q[0] == q[1])
+        out(f'VIX-Tageswerte: {sum(d in vix for d in tage)}/{len(tage)} Handelstage, Eröffnung fehlt an '
+            f'{sum(q[0] is None for q in vix.values())}, Eröffnung gleich Schluss an {gl} Tagen')
+        for d, soll in (('2008-10-22', 63.04), ('2008-11-19', 67.22), ('2015-08-19', 14.78), ('2017-12-20', 8.75)):
+            out(f'  Kontrolle {d}: {soq.get(d, ("fehlt",))[0]} (Soll {soll})')
+    else:
+        out('OFFEN: Cboe-Dateien fehlen')
     out('')
 
     # --- B6/B7
@@ -206,6 +244,8 @@ def main(ziel):
                 if len(et) > 1:
                     q = pruefe(x, et[1], b, ketten, zins)
                     r[f'gleichstand_grund_b{b}'] = q['grund'] or 'rechenbar'
+                    if q['F'] is not None and et[1] in vix:
+                        r['gleichstand_filter'] = round((q['F'] - vix[et[1]][1]) / handelstage_bis(et[1], x, tage), 5)
             if r['vix_schluss'] is not None and r['terminkurs'] != '':
                 diff = p['F'] - r['vix_schluss']
                 r['filter'] = round(diff / r['handelstage'], 5)
@@ -246,7 +286,8 @@ def main(ziel):
     out(f'Gleichstand beim Einstiegstag: {len(gl)}')
     for r in gl:
         out(f"  {r['verfall']} ({r['laufzeit']} Tage): {r['einstieg']} (gezählt) und {r['einstieg_gleichstand']}; "
-            f"dort Breite 1: {r['gleichstand_grund_b1']}, Breite 2: {r['gleichstand_grund_b2']}")
+            f"dort Breite 1: {r['gleichstand_grund_b1']}, Breite 2: {r['gleichstand_grund_b2']}; "
+            f"Filterwert {r.get('filter', 'offen')} bzw. {r.get('gleichstand_filter', 'offen')}")
     out('')
 
     out('== B7 MÖGLICHE EINSTIEGE ==')
@@ -277,12 +318,31 @@ def main(ziel):
     for m in CRASH:
         probe += [zufall.choice([d for d in da if d.startswith(m)])]
     out('Verfall = nächster Monatsverfall mit mindestens 7 Kalendertagen Abstand')
-    out('  Datum       Verfall     F        Strike  VX-Schluss')
+    out('  Datum       Verfall     F        VX-Schluss  Abw.    VX-Settle  Abw.')
+    def vergleich(d, x):
+        s = ketten(d).get(x)
+        f = s and zins[d] is not None and V.terminkurs(s, zins[d] / 100, (V.tag(x) - V.tag(d)).days)
+        return (f['F'] if f else None, *vxda[x].get(d, (None, None)))
+    def spalte(f, v):
+        return f'{v:>8.3f}  {f - v:+.3f}' if f is not None and v is not None else '   offen     –  '
+    def bilanz(paare):
+        ab = [(abs(f - v), d) for d, f, v in paare if f is not None and v is not None]
+        return (f'n {len(ab)}, Mittel {sum(a for a, _ in ab) / len(ab):.3f}, Maximum {max(ab)[0]:.3f} ({max(ab)[1]}), '
+                f'über 0,30: {sum(a > 0.30 for a, _ in ab)}') if ab else 'offen'
+    zl = []
     for d in probe:
         x = next(x for x, _ in mv if (V.tag(x) - V.tag(d)).days >= 7)
-        s = ketten(d).get(x)
-        f = s and V.terminkurs(s, zins[d] / 100, (V.tag(x) - V.tag(d)).days)
-        out(f'  {d}  {x}  {f["F"]:.3f}   {f["K"]:g}    offen' if f else f'  {d}  {x}  nicht berechenbar')
+        f, c, st_ = vergleich(d, x)
+        zl.append((d, f, c, st_))
+        out(f'  {d}  {x}  ' + (f'{f:.3f}' if f is not None else 'nicht berechenbar') + f' {spalte(f, c)}  {spalte(f, st_)}')
+    out('Abweichung (Betrag) zum VX-Schluss: ' + bilanz([(d, f, c) for d, f, c, _ in zl]))
+    out('Abweichung (Betrag) zum VX-Settle:  ' + bilanz([(d, f, s_) for d, f, _, s_ in zl]))
+    if any(vxda.values()):
+        out('Zusatz, alle Einstiegstage aus B6 (je Laufzeit), gleiche Rechnung gegen VX-Settle:')
+        for z, _, _ in ZEITRAEUME:
+            al = [(q['einstieg'], *vergleich(q['einstieg'], q['verfall'])) for q in zeilen
+                  if q['zeitraum_einstieg'] == z and q['einstieg'] in puffer and ketten(q['einstieg'])]
+            out(f'  {z}: ' + bilanz([(d, f, s_) for d, f, _, s_ in al]))
     out('')
 
     # --- B3 / B5

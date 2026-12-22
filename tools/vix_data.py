@@ -3,6 +3,7 @@
 VIX-Optionen: Laden, Verfallskalender und Terminkurs (wiederverwendbar, kein Strategietest).
 
   AV_KEY=… python3 tools/vix_data.py laden [--rpm 70] [--workers 6]
+  python3 tools/vix_data.py cboe      # VIX-Tageswerte, Abrechnungswerte (SOQ) und VX-Kontrakte von Cboe
   python3 tools/vix_data.py status
 
 Quelle: Alpha Vantage HISTORICAL_OPTIONS, Symbol VIX. Ablage: av-data/vix/opt/JJJJ/JJJJ-MM-TT.json.gz
@@ -11,7 +12,7 @@ Quelle: Alpha Vantage HISTORICAL_OPTIONS, Symbol VIX. Ablage: av-data/vix/opt/JJ
 DATUMSGRENZE: Daten ab 2025-01-01 werden weder abgerufen noch gespeichert; Verfälle nach dem
 2024-12-31 werden direkt nach dem Einlesen verworfen. Es gibt keinen Schalter dafür.
 """
-import argparse, datetime as dt, gzip, json, math, os, re, sys, threading, time
+import argparse, csv, datetime as dt, gzip, io, json, math, os, re, sys, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -277,14 +278,111 @@ def laden(rpm, workers):
                       f'Fehler {len(st["api_fehler"])}', flush=True)
 
 
+# ---------------------------------------------------------------- Cboe
+CBOE_VIX = 'https://cdn-api.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv'
+CBOE_SOQ = 'https://cdn.cboe.com/resources/futures/archive/volume-and-price/CFE_FinalSettlement_Archive.csv'
+CBOE_VX_ALT = 'https://cdn.cboe.com/resources/futures/archive/volume-and-price/CFE_{}{}_VX.csv'
+CBOE_VX_NEU = 'https://cdn.cboe.com/data/us/futures/market_statistics/historical_data/VX/VX_{}.csv'
+MONATSCODE = 'FGHJKMNQUVXZ'
+
+
+def iso(s):
+    """'10/22/2008' oder '2008-10-22' → '2008-10-22', sonst None."""
+    m = re.match(r'(\d{1,2})/(\d{1,2})/(\d{4})$', s.strip())
+    return f'{m[3]}-{int(m[1]):02d}-{int(m[2]):02d}' if m else s.strip() if DATUM.match(s.strip()) else None
+
+
+def bis_2024(text):
+    """CSV-Zeilen mit Datum in der ersten Spalte (als JJJJ-MM-TT); alles ab 2025-01-01 fällt weg."""
+    out = []
+    for z in csv.reader(io.StringIO(text)):
+        d = iso(z[0]) if z else None
+        if d and d < SPERRE:
+            out.append([d] + z[1:])
+    return out
+
+
+def _hole(url):
+    """Text oder None, wenn Cboe die Datei nicht hat (403/404)."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'}), timeout=60) as r:
+            return r.read().decode('utf-8-sig')
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 404):
+            return None
+        raise
+
+
+def _csv(p, kopf, zeilen):
+    f = io.StringIO()
+    csv.writer(f, lineterminator='\n').writerows([kopf] + zeilen)
+    _schreibe(p, f.getvalue().encode())
+
+
+def vx_kontrakt(neu, alt):
+    """Zwei Fassungen eines VX-Kontrakts zusammenführen: {Tag: (Close, Settle)}; 0 und leer = kein Wert, neue Datei zuerst."""
+    out = {}
+    for zeilen in (alt, neu):
+        for z in zeilen:
+            c, s = (v if v and v > 0 else None for v in (zahl(z[5]), zahl(z[6])))
+            a = out.get(z[0], (None, None))
+            out[z[0]] = (c or a[0], s or a[1])
+    return out
+
+
+def cboe_dir():
+    return os.path.join(av_dir(), 'vix', 'cboe')
+
+
+def cboe():
+    ziel = cboe_dir()
+    t = _hole(CBOE_VIX)
+    _csv(os.path.join(ziel, 'VIX_History.csv'), next(csv.reader(io.StringIO(t))), bis_2024(t))
+    archiv = {(int(z['SettlementYear']), int(z['SettlementMonth'])): zahl(z['SettlementPrice'])
+              for z in csv.DictReader(io.StringIO(_hole(CBOE_SOQ)))
+              if z['Symbol'] == 'VX' and int(z['SettlementYear']) < int(SPERRE[:4])}
+
+    def job(d):
+        neu, alt = _hole(CBOE_VX_NEU.format(d)), _hole(CBOE_VX_ALT.format(MONATSCODE[int(d[5:7]) - 1], d[2:4]))
+        k = vx_kontrakt(bis_2024(neu or ''), bis_2024(alt or ''))
+        _csv(os.path.join(ziel, 'vx', d + '.csv'), ['tag', 'close', 'settle'],
+             [[x, *('' if v is None else v for v in k[x])] for x in sorted(k)])
+        return d, k
+
+    zeilen = []
+    with ThreadPoolExecutor(6) as ex:
+        for d, k in ex.map(job, [x for x, _ in monatsverfaelle()]):
+            a, letzter = archiv.get((int(d[:4]), int(d[5:7]))), max(k, default='')
+            v = k[d][1] if d in k else None                 # nur die Zeile am Verfallstag selbst ist die Abrechnung
+            if d <= '2013-04-30':
+                soq, q = a, 'CFE_FinalSettlement_Archive.csv'
+            else:
+                soq, q = v, 'VX-Kontraktdatei, letzte Zeile, Settle'
+            zeilen.append([d, '' if soq is None else soq, q if soq is not None else '', '' if a is None else a,
+                           '' if v is None else v, letzter])
+    _csv(os.path.join(ziel, 'soq.csv'), ['verfall', 'soq', 'quelle', 'archiv', 'kontraktdatei', 'letzter_tag_kontrakt'], zeilen)
+    print(f'VIX-Tageswerte, {len(zeilen)} VX-Kontrakte, SOQ für {sum(z[1] != "" for z in zeilen)} Verfälle gespeichert')
+
+
+def vx_kurse(verfall):
+    """{Tag: (Close, Settle)} des VX-Kontrakts mit diesem Verfall oder {}."""
+    p = os.path.join(cboe_dir(), 'vx', pruefe_datum(verfall) + '.csv')
+    if not os.path.exists(p):
+        return {}
+    with open(p) as f:
+        return {z['tag']: (zahl(z['close']), zahl(z['settle'])) for z in csv.DictReader(f) if z['tag'] < SPERRE}
+
+
 def main():
     ap = argparse.ArgumentParser(description='VIX-Optionsketten laden (bis 2024-12-31).')
-    ap.add_argument('befehl', choices=['laden', 'status'])
+    ap.add_argument('befehl', choices=['laden', 'cboe', 'status'])
     ap.add_argument('--rpm', type=float, default=70)
     ap.add_argument('--workers', type=int, default=6)
     a = ap.parse_args()
     if a.befehl == 'laden':
         laden(a.rpm, a.workers)
+    if a.befehl == 'cboe':
+        return cboe()
     st = status()
     print({k: len(v) for k, v in st.items()}, 'letzter Tag mit Kette:', max(st['ok'], default='–'))
 

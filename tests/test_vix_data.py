@@ -105,6 +105,17 @@ class Datumsgrenze(unittest.TestCase):
                 os.environ.pop('OPTBT_AV_DIR') if alt is None else os.environ.__setitem__('OPTBT_AV_DIR', alt)
 
 
+class Cboe(unittest.TestCase):
+    def test_bis_2024(self):
+        t = 'Hinweis der Boerse\nTrade Date,Futures,Open,High,Low,Close,Settle\n12/31/2024,x,1,1,1,17,17.1\n2025-01-02,x,1,1,1,18,18.1\n01/03/2025,x,1,1,1,18,18\n'
+        self.assertEqual([z[0] for z in V.bis_2024(t)], ['2024-12-31'])
+
+    def test_kontrakt_null_ist_kein_wert(self):
+        neu = [['2013-04-16', 'x', '1', '1', '1', '14', '14.1'], ['2013-04-17', 'x', '0', '0', '0', '0', '0']]
+        alt = [['2013-04-15', 'x', '1', '1', '1', '0', '15'], ['2013-04-17', 'x', '0', '0', '0', '0', '15.46']]
+        self.assertEqual(V.vx_kontrakt(neu, alt), {'2013-04-15': (None, 15), '2013-04-16': (14, 14.1), '2013-04-17': (None, 15.46)})
+
+
 class Rechenbarkeit(unittest.TestCase):
     def pruefe(self, s, breite=1):
         return H.pruefe('2018-02-21', '2018-01-31', breite, lambda d: {'2018-02-21': s}, {'2018-01-31': 0.0})
