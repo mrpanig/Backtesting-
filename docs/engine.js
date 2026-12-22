@@ -132,7 +132,7 @@
     const rnd = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
     const gauss = () => { let u = 0; while (u === 0) u = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rnd()); };
     const dates = [], close = [];
-    const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+    const today = o.end ? new Date(parseDate(String(o.end))) : new Date(); today.setUTCHours(0, 0, 0, 0); // o.end: festes Enddatum (Tests)
     let t = today.getTime() - Math.round(o.years * 365.25) * DAY_MS;
     let S = o.start, vol = o.vol;
     const dt = 1 / 252;
@@ -168,7 +168,8 @@
     divs: true,        // Dividenden aus data.div: Kaufen & Halten mit Dividenden, Aktien-Beine erhalten/zahlen sie, Modell-q aus 12 Monaten
     earnAvoid: false,  // keine Position über Quartalszahlen halten (data.earn)
     widthTol: -1,      // Breiten-Beine: erreichte Breite muss bis auf widthTol Punkte stimmen (-1 = beliebig, nächster Strike)
-    maxLossPerTrade: 0 // max. Verlust je Trade in $ (Breite/Auszahlung zu Bid/Ask-Preisen + Gebühren); 0 = aus
+    maxLossPerTrade: 0, // max. Verlust je Trade in $ (Breite/Auszahlung zu Bid/Ask-Preisen + Gebühren); 0 = aus
+    trendSma: 0        // Trendfilter: 0 = aus; N > 0 nur einsteigen, wenn Schluss > SMA(N); N < 0 nur, wenn Schluss < SMA(|N|)
   };
 
   function legIV(cfg, sigmaAtm, S, K) {
@@ -342,20 +343,27 @@
     const snap = ctx.snapAt[i];
     if (!snap) return null;
     const S = close[i], t = dates[i];
-    let best = null;
-    for (const ex of snap.exps) {
-      const dte = (ex.ms - t) / DAY_MS;
-      if (dte < 1) continue;
-      const diff = Math.abs(dte - cfg.dte);
-      if (!best || diff < best.diff) best = { ex, diff };
-    }
-    if (!best) return null;
-    const ex = best.ex, T = (ex.ms - t) / DAY_MS / YEAR_DAYS;
+    // Verfall am nächsten an der Laufzeit (je Bein eigene Laufzeit möglich: Calendar/Diagonal)
+    const pickExp = (target) => {
+      let best = null;
+      for (const ex of snap.exps) {
+        const dte = (ex.ms - t) / DAY_MS;
+        if (dte < 1) continue;
+        const diff = Math.abs(dte - target);
+        if (!best || diff < best.diff) best = { ex, diff };
+      }
+      return best && best.ex;
+    };
+    const ex0 = pickExp(cfg.dte);
+    if (!ex0) return null;
     const legs = [];
     for (let k = 0; k < cfg.legs.length; k++) {
       const d = cfg.legs[k];
       const L = { kind: d.kind, side: d.side, qty: d.qty, K: null };
       if (d.kind === 'S') { L.entry = S; legs.push(L); continue; }
+      const ex = d.dte > 0 ? pickExp(d.dte) : ex0;
+      if (!ex) return null;
+      L.exp = ex.ms;
       const cand = ex.rows.map(row => ({ K: row[0], qt: quoteOf(row, d.kind) })).filter(c => c.qt);
       if (!cand.length) return null;
       let pick;
@@ -381,7 +389,9 @@
     }
     const ivs = legs.filter(L => L.ivLast > 0).map(L => L.ivLast);
     const sigma = sig[i] > 0 ? sig[i] : (ivs.length ? ivs.reduce((a, b) => a + b, 0) / ivs.length : NaN);
-    return { legs, exp: ex.ms, T, S, sigma };
+    const exps = legs.filter(L => L.exp != null).map(L => L.exp);
+    const exp = exps.length ? Math.min(...exps) : ex0.ms; // Position endet mit dem kürzesten Bein
+    return { legs, exp, T: (exp - t) / DAY_MS / YEAR_DAYS, S, sigma };
   }
 
   // Beine für einen Einstieg am Tag i bestimmen und bewerten (je Einheit)
@@ -391,16 +401,21 @@
     const r = ctx.rr[i], q = ctx.qq[i];
     const S = close[i], t = dates[i], sigma = sig[i];
     if (!(sigma > 0)) return null;
-    let exp = t + cfg.dte * DAY_MS;
-    if (cfg.expiryFriday) exp = nextFriday(exp);
-    if (exp <= t) exp = cfg.expiryFriday ? nextFriday(t + DAY_MS) : t + DAY_MS;
-    const T = (exp - t) / DAY_MS / YEAR_DAYS;
+    const expFor = (dte) => {
+      let e = t + dte * DAY_MS;
+      if (cfg.expiryFriday) e = nextFriday(e);
+      if (e <= t) e = cfg.expiryFriday ? nextFriday(t + DAY_MS) : t + DAY_MS;
+      return e;
+    };
+    const exp0 = expFor(cfg.dte);
     const step = cfg.strikeStep > 0 ? cfg.strikeStep : autoStrikeStep(S);
     const legs = [];
     for (let k = 0; k < cfg.legs.length; k++) {
       const d = cfg.legs[k];
       const L = { kind: d.kind, side: d.side, qty: d.qty, K: null };
       if (d.kind !== 'S') {
+        L.exp = d.dte > 0 ? expFor(d.dte) : exp0;
+        const T = (L.exp - t) / DAY_MS / YEAR_DAYS;
         let K;
         if (d.mode === 'delta') K = strikeForDelta(d.kind, S, T, r, q, sigma, Math.abs(d.value));
         else if (d.mode === 'pct') K = S * (1 + d.value / 100);
@@ -416,7 +431,9 @@
       }
       legs.push(L);
     }
-    return { legs, exp, T, S, sigma };
+    const exps = legs.filter(L => L.exp != null).map(L => L.exp);
+    const exp = exps.length ? Math.min(...exps) : exp0;
+    return { legs, exp, T: (exp - t) / DAY_MS / YEAR_DAYS, S, sigma };
   }
 
   // Auszahlungsprofil der Strategie am Tag i (Standard: letzter Kurstag)
@@ -430,6 +447,18 @@
     const { legs, S, T, sigma } = b;
     const { cfg } = ctx;
     const r = ctx.rr[i], q = ctx.qq[i];
+    // Calendar/Diagonal: Auszahlung zum Verfall des kürzesten Beins, längere Beine mit ihrem Restwert (Black-Scholes)
+    const later = legs.some(L => L.exp != null && L.exp > b.exp);
+    const atExpiry = (x) => {
+      if (!later) return payoffAt(legs, x, S);
+      let v = 0;
+      for (const L of legs) {
+        if (L.kind === 'S') { v += L.side * L.qty * (x - S); continue; }
+        const Tl = L.exp > b.exp ? (L.exp - b.exp) / DAY_MS / YEAR_DAYS : 0;
+        v += L.side * L.qty * (bs(L.kind, x, L.K, Tl, r, q, L.ivLast || legIV(cfg, sigma, x, L.K)).price - L.entry);
+      }
+      return v * 100;
+    };
     const Ks = legs.filter(L => L.K != null).map(L => L.K);
     const move = Math.max(0.1, 2.5 * sigma * Math.sqrt(T));
     const lo = Math.max(0, Math.min(S * (1 - move), ...Ks.map(k => k * 0.95)));
@@ -441,8 +470,11 @@
     for (let k = 0; k <= N; k++) {
       const x = lo + (hi - lo) * k / N;
       let now = 0;
-      for (const L of legs) now += L.side * L.qty * (L.kind === 'S' ? x : bs(L.kind, x, L.K, T / 2, r, q, L.ivLast || legIV(cfg, sigma, x, L.K)).price) * 100;
-      curve.push({ x, expiry: payoffAt(legs, x, S), mid: now - cost0 });
+      for (const L of legs) {
+        const Tl = L.exp != null ? (L.exp - ctx.dates[i]) / DAY_MS / YEAR_DAYS - T / 2 : T / 2;
+        now += L.side * L.qty * (L.kind === 'S' ? x : bs(L.kind, x, L.K, Tl, r, q, L.ivLast || legIV(cfg, sigma, x, L.K)).price) * 100;
+      }
+      curve.push({ x, expiry: atExpiry(x), mid: now - cost0 });
     }
     // Breakevens auf feinem Raster
     const be = [];
@@ -452,7 +484,8 @@
     }
     const up = upsideNet(legs);
     let maxP = -Infinity, maxL = Infinity;
-    for (const x of [0, S * 10, ...Ks]) { const v = payoffAt(legs, x, S); maxP = Math.max(maxP, v); maxL = Math.min(maxL, v); }
+    for (const x of [0, S * 10, ...Ks]) { const v = atExpiry(x); maxP = Math.max(maxP, v); maxL = Math.min(maxL, v); }
+    if (later) for (const c of curve) { maxP = Math.max(maxP, c.expiry); maxL = Math.min(maxL, c.expiry); }
     const optPrem = legs.reduce((a, L) => a + (L.kind === 'S' ? 0 : L.side * L.qty * L.entry * 100), 0);
     return {
       date: fmtDate(ctx.dates[i]), S, T, real: !!ctx.snapAt, dte: Math.round(T * YEAR_DAYS), sigma, legs, curve, breakevens: be,
@@ -496,21 +529,25 @@
 
     // Bewertung zur Mitte: echte Kurse, wenn an diesem Tag ein Schnappschuss mit dem Strike existiert,
     // sonst Black-Scholes mit der zuletzt bekannten IV des Beins
+    // T = Restlaufzeit der Position (kürzestes Bein); jedes Options-Bein wird mit seiner eigenen Restlaufzeit bewertet,
+    // T = 0 heißt: Position wird bei Verfall abgerechnet (Beine, deren Verfall erreicht ist, zum inneren Wert)
     function mark(p, i, S, T, sigma) {
-      const snap = chain && T > 0 ? ctx.snapAt[i] : null;
       let v = 0, vs = 0;
       for (const L of p.legs) {
+        const exp = L.exp != null ? L.exp : p.expiry;
+        const TL = Math.max(0, (exp - dates[i]) / DAY_MS / YEAR_DAYS);
+        const snap = chain && TL > 0 ? ctx.snapAt[i] : null;
         if (L.kind === 'S') L.last = S;
         else if (chain) {
-          const qt = snap ? quoteOf(snap.q.get(p.expiry + '|' + L.K), L.kind) : null;
+          const qt = snap ? quoteOf(snap.q.get(exp + '|' + L.K), L.kind) : null;
           L.q = qt; L.src = null;
           if (qt) { L.last = qt.mid; if (qt.iv > 0) L.ivLast = qt.iv; L.spread = qt.ask - qt.bid; L.src = 'quote'; }
           else {
-            const sf = snap ? surfaceQuote(snap, S, L.kind, L.K, p.expiry, dates[i]) : null;
+            const sf = snap ? surfaceQuote(snap, S, L.kind, L.K, exp, dates[i]) : null;
             if (sf) { L.ivLast = sf.iv; L.spread = sf.spread; L.src = 'surface'; }
-            L.last = bs(L.kind, S, L.K, T, rr[i], qq[i], L.ivLast || sigma).price;
+            L.last = bs(L.kind, S, L.K, TL, rr[i], qq[i], L.ivLast || sigma).price;
           }
-        } else L.last = bs(L.kind, S, L.K, T, rr[i], qq[i], legIV(cfg, sigma, S, L.K)).price;
+        } else L.last = bs(L.kind, S, L.K, TL, rr[i], qq[i], legIV(cfg, sigma, S, L.K)).price;
         if (L.kind === 'S') vs += L.side * L.qty * L.last * 100 * p.units;
         else v += L.side * L.qty * L.last * 100 * p.units;
       }
@@ -531,7 +568,19 @@
     if (earn) for (let i = dates.length - 2; i >= 0; i--) nextEarn[i] = earn[i + 1] ? i + 1 : nextEarn[i + 1];
     let skippedEarn = 0, divIncome = 0;
 
-    let skippedWidth = 0, skippedQuote = 0, skippedMaxLoss = 0, skippedLegs = 0;
+    let skippedWidth = 0, skippedQuote = 0, skippedMaxLoss = 0, skippedLegs = 0, skippedTrend = 0;
+    // Trendfilter: gleitender Durchschnitt der Schlusskurse über |trendSma| Tage (NaN, solange zu wenige Tage)
+    let trendSma = null;
+    if (cfg.trendSma) {
+      const n = Math.max(1, Math.round(Math.abs(cfg.trendSma)));
+      trendSma = new Array(close.length).fill(NaN);
+      let sum = 0;
+      for (let k = 0; k < close.length; k++) {
+        sum += close[k];
+        if (k >= n) sum -= close[k - n];
+        if (k >= n - 1) trendSma[k] = sum / n;
+      }
+    }
     function tryOpen(i, equityNow, marginUsed) {
       if (equityNow <= 0) { skippedMargin++; return null; } // Kapital aufgebraucht: kein neuer Trade
       const b = buildLegs(ctx, i);
@@ -551,7 +600,9 @@
         if (dates[nextEarn[i]] <= Math.max(plannedExit, dates[i] + DAY_MS)) { skippedEarn++; return null; }
       }
       // Ausführungspreise je Einheit prüfen
-      const bounds = optBounds(b.legs);
+      // Grenzen aus der Verfallsauszahlung gelten nur, wenn alle Optionsbeine gleichzeitig verfallen
+      const sameExp = new Set(b.legs.filter(L => L.exp != null).map(L => L.exp)).size <= 1;
+      const bounds = sameExp ? optBounds(b.legs) : null;
       let fillCost = 0, midCost = 0, feesPerUnit = 0;
       const fillLegs = b.legs.map(L => {
         if (L.kind === 'S') return L;
@@ -601,8 +652,8 @@
       let proceeds = 0, optProceeds = 0, fees = 0;
       for (const L of p.legs) {
         if (L.kind === 'S') proceeds += L.side * L.qty * L.last * 100 * p.units;
-        else if (expired) optProceeds += L.side * L.qty * L.last * 100 * p.units;
-        else {
+        else if (expired && (L.exp == null || L.exp <= t)) optProceeds += L.side * L.qty * L.last * 100 * p.units;
+        else { // vor Verfall oder längeres Bein eines Calendars: zum Marktpreis schließen
           optProceeds += L.side * L.qty * closeFill(L) * 100 * p.units;
           fees += Math.abs(L.qty) * p.units * cfg.commission;
         }
@@ -615,14 +666,15 @@
       const pnl = proceeds - fees - p.entryCost - p.entryFees + (p.divs || 0);
       const opts = p.legs.filter(L => L.kind !== 'S');
       let real = false;
-      if (chain) real = expired || opts.every(L => L.src === 'quote') ? 'quote' : opts.every(L => L.src) ? 'surface' : false;
+      const legDone = (L) => expired && (L.exp == null || L.exp <= t);
+      if (chain) real = opts.every(L => legDone(L) || L.src === 'quote') ? 'quote' : opts.every(L => legDone(L) || L.src) ? 'surface' : false;
       if (real === 'quote') quotedExits++; else if (real === 'surface') surfaceExits++;
       if (expired) expiredExits++;
       trades.push({
         entry: fmtDate(dates[p.entryIdx]), exit: fmtDate(t), expiry: fmtDate(p.expiry),
         days: Math.round((t - dates[p.entryIdx]) / DAY_MS),
         Sentry: p.S, Sexit: S, iv: p.iv, units: p.units, margin: p.margin,
-        legs: p.legs.map(L => ({ kind: L.kind, side: L.side, qty: L.qty, K: L.K, entry: L.entry, exit: L.last })),
+        legs: p.legs.map(L => ({ kind: L.kind, side: L.side, qty: L.qty, K: L.K, entry: L.entry, exit: L.last, ...(L.exp != null && L.exp !== p.expiry ? { expiry: fmtDate(L.exp) } : {}) })),
         premium: p.netPremium, fillPremium: p.fillPremium, fees: p.entryFees + fees, maxLoss: p.margin, pnl, reason, real,
         ret: p.basis > 0 ? pnl / p.basis : NaN
       });
@@ -673,6 +725,7 @@
           (cfg.entryGap <= 0 || t >= lastEntryT + cfg.entryGap * DAY_MS) &&
           (cfg.entryWeekday < 0 || new Date(t).getUTCDay() === cfg.entryWeekday)) {
         if (useIvr && !(rank >= cfg.ivrMin && rank <= cfg.ivrMax)) skippedIvr++;
+        else if (trendSma && !(cfg.trendSma > 0 ? S > trendSma[i] : S < trendSma[i])) skippedTrend++;
         else {
           let val = 0, mUsed = 0;
           for (const p of open) { val += mark(p, i, S, yearsLeft(p, t), sigmaFor(i, p)); mUsed += p.margin; }
@@ -701,7 +754,7 @@
     const rf = eqDates.map((t, k) => k ? Math.exp(rr[i0 + k - 1] * (t - eqDates[k - 1]) / DAY_MS / YEAR_DAYS) - 1 : 0);
     const stats = computeStats(cfg.capital, eqDates, equity, bench, trades, totalFees, rf);
     Object.assign(stats, {
-      skippedWidth, skippedQuote, skippedMaxLoss, skippedLegs, expiredExits,
+      skippedWidth, skippedQuote, skippedMaxLoss, skippedLegs, skippedTrend, expiredExits,
       avgFillPremium: trades.length ? trades.reduce((a, t) => a + t.fillPremium, 0) / trades.length : NaN,
       avgFees: trades.length ? trades.reduce((a, t) => a + t.fees, 0) / trades.length : NaN
     });
@@ -852,7 +905,7 @@
   // Übersprungene Einstiege nach Grund (Anzahl Tage), für Ergebnistexte in App und tools/bt.js
   function skipReasons(s) {
     return [['Kapital', s.skippedMargin], ['IV-Rang', s.skippedIvr], ['Quartalszahlen', s.skippedEarn], ['Breite', s.skippedWidth],
-      ['Kurs ungültig', s.skippedQuote], ['max. Verlust', s.skippedMaxLoss], ['keine passenden Strikes', s.skippedLegs]];
+      ['Kurs ungültig', s.skippedQuote], ['max. Verlust', s.skippedMaxLoss], ['keine passenden Strikes', s.skippedLegs], ['Trend', s.skippedTrend || 0]];
   }
   // Ausstiege nach Bewertung: exakt notiert, Verfall, IV-Fläche, Modell
   function exitKinds(s) {

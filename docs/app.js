@@ -25,7 +25,7 @@ const FIELDS = ['demoYears', 'demoStart', 'demoDrift', 'demoVol', 'demoSeed', 'c
   'ivMode', 'hvLookback', 'ivMult', 'ivAdd', 'ivFixed', 'skew', 'r', 'q', 'commission', 'slippage', 'strikeStep',
   'capital', 'units', 'startDate', 'endDate', 'cashInterest',
   'maxPos', 'entryGap', 'ivrMin', 'ivrMax', 'sizing', 'sizePct', 'marginCheck', 'pricing', 'fill', 'doltSym',
-  'rData', 'divs', 'earnAvoid', 'widthTol', 'maxLossPerTrade'];
+  'rData', 'divs', 'earnAvoid', 'widthTol', 'maxLossPerTrade', 'trendSma'];
 
 let legs = PRESETS.csp.legs.map(l => ({ ...l }));
 let src = 'demo';
@@ -50,6 +50,9 @@ function legHTML(L, i) {
       <label>Strike per<select data-k="mode">${opt('delta', 'Delta', L.mode)}${opt('pct', '% zum Kurs', L.mode)}${refs ? opt('width', 'Abstand', L.mode) : ''}</select></label>
       <label>${L.mode === 'delta' ? 'Delta' : L.mode === 'pct' ? '%' : 'Punkte'}<input data-k="value" inputmode="decimal" value="${esc(val)}"></label>
       ${L.mode === 'width' && refs ? `<label>zu<select data-k="ref">${refs}</select></label>` : '<span></span>'}
+    </div>
+    <div class="row">
+      <label>Eigene Laufzeit Tage (leer = Standard)<input data-k="dte" inputmode="numeric" value="${L.dte > 0 ? L.dte : ''}" placeholder="wie oben"></label>
     </div>` : ''}
   </div>`;
 }
@@ -66,7 +69,8 @@ $('legs').addEventListener('change', (e) => {
   if (k === 'side' || k === 'ref') v = +v;
   else if (k === 'qty') v = Math.max(1, Math.round(parseFloat(v) || 1));
   else if (k === 'value') v = parseFloat(v.replace(',', '.')) || 0;
-  L[k] = v;
+  else if (k === 'dte') v = Math.max(0, Math.round(parseFloat(v.replace(',', '.')) || 0));
+  if (k === 'dte' && !v) delete L.dte; else L[k] = v;
   if (k === 'kind' && v !== 'S' && !L.mode) Object.assign(L, { mode: 'delta', value: 0.3, ref: 1 });
   if (k === 'mode') L.value = v === 'delta' ? 0.3 : 0;
   $('preset').value = 'custom';
@@ -222,7 +226,7 @@ function readCfg() {
     r: num('r'), q: num('q'), commission: num('commission'), slippage: num('slippage'), strikeStep: num('strikeStep'),
     cashInterest: $('cashInterest').checked, startDate: $('startDate').value, endDate: $('endDate').value,
     rData: $('rData').checked, divs: $('divs').checked, earnAvoid: $('earnAvoid').checked,
-    widthTol: +$('widthTol').value, maxLossPerTrade: num('maxLossPerTrade')
+    widthTol: +$('widthTol').value, maxLossPerTrade: num('maxLossPerTrade'), trendSma: Math.round(num('trendSma')) || 0
   };
 }
 function summarize() {
@@ -300,7 +304,7 @@ function cfgExport() {
   const o = { format: 'optbt-1' };
   const c = readCfg();
   for (const f of SHARE) o[f] = f in c ? c[f] : $(f).value;
-  o.legs = legs.map(L => L.kind === 'S' ? { kind: 'S', side: L.side, qty: L.qty } : { kind: L.kind, side: L.side, qty: L.qty, mode: L.mode, value: L.value, ...(L.mode === 'width' ? { ref: L.ref } : {}) });
+  o.legs = legs.map(L => L.kind === 'S' ? { kind: 'S', side: L.side, qty: L.qty } : { kind: L.kind, side: L.side, qty: L.qty, mode: L.mode, value: L.value, ...(L.mode === 'width' ? { ref: L.ref } : {}), ...(L.dte > 0 ? { dte: L.dte } : {}) });
   return o;
 }
 async function copyText(text, msgEl) {
