@@ -66,6 +66,11 @@ stehen nur als `av_iv`/`av_delta` daneben. Daten ab 2025-01-01 liegen getrennt i
 
 ## Änderungsprotokoll
 
+### 2026-12-22 – Schließen vor dem Verfall, ehrliche Stressfenster
+- `closeDte` zählt weiter Kalendertage. Neu: Bei `closeDte` > 0 wird spätestens am letzten Handelstag vor dem Verfall geschlossen (Montagsverfall → Freitag, Feiertage beachtet; bei Calendars zählt das kürzeste Bein). Gibt es an diesem Tag keine Optionskette, wird zum geschätzten Preis geschlossen. `closeDte` 0 hält unverändert bis zum Verfall. Wird erst am letzten Handelstag vor dem Verfall eingestiegen, bleibt es beim Verfall.
+- `tools/bt.js`: Stressfenster und Teilzeiträume ohne offene Position heißen „keine Trades“ statt 0,0 %. Neuer Abschnitt „Kapital aufgebraucht und Verfall trotz closeDte“: Datum, ab dem das Kapital für keinen Einstieg mehr reicht, sowie Anzahl und Grund der Verfälle. App und Einzellauf zeigen dieselben Hinweise.
+- Betrifft Ergebnisse mit kleinem `closeDte` und Verfällen nach Wochenenden/Feiertagen (vor allem SPY-Montagsverfälle); frühere Berichte wurden nicht neu gerechnet.
+
 ### 2026-12-19 – Trendfilter, Calendar-Beine, erweiterter Bericht
 - Neue Einstellung `trendSma` (Feld „Trendfilter SMA“): 0 = aus; N > 0 = nur Einstieg bei Schluss > SMA N, N < 0 = nur bei Schluss < SMA |N|. Gezählt als übersprungen „Trend“.
 - Beine können eine eigene Laufzeit `dte` haben (Calendar/Diagonal, im Beine-Editor „Eigene Laufzeit Tage“). Ausstiegsregeln und Verfall beziehen sich auf das kürzeste Bein; verfallene Beine werden zum inneren Wert abgerechnet, längere zu Marktkursen (Kette oder Modell) geschlossen. Auszahlungsprofil bewertet längere Beine mit Restzeitwert. Bei gemischten Laufzeiten keine Begrenzung über `optBounds`, Kapitalbedarf nur geschätzt.

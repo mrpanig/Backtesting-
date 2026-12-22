@@ -200,9 +200,11 @@ function windowDD(dates, eq, von, bis) {
 }
 function stressText(x) {
   const r = x.r;
+  // offen im Fenster: mindestens eine Position, die sich mit dem Fenster überschneidet
+  const active = (von, bis) => r.trades.some(t => t.entry <= bis && t.exit >= von);
   const parts = STRESS.map(([name, von, bis]) => {
     const dd = windowDD(r.dates, r.equity, von, bis);
-    return isFinite(dd) ? `${name} ${p1(dd)} (Halten ${p1(windowDD(r.dates, r.bench, von, bis))})` : null;
+    return isFinite(dd) ? `${name} ${active(von, bis) ? p1(dd) : 'keine Trades'} (Halten ${p1(windowDD(r.dates, r.bench, von, bis))})` : null;
   }).filter(Boolean);
   return parts.length ? parts.join(', ') : 'kein Stressfenster im Zeitraum';
 }
@@ -234,6 +236,7 @@ function resultText(res, cfg) {
     `Bester/schlechtester Trade: ${f2(s.bestTrade)} / ${f2(s.worstTrade)} | längste Verlustserie ${s.lossStreak} | Ø Haltedauer ${f2(s.avgDays)} Tage`,
     `Max. Kapitalbedarf: ${p1(s.maxMarginPct)} des Kapitals | Ø offene Positionen ${f2(s.avgOpen)} | Gebühren ${f2(s.fees)} | Ø Prämie (Ausführung) ${f2(s.avgFillPremium)} | Ø Gebühren je Trade ${f2(s.avgFees)}`,
     'Übersprungene Einstiege (Tage): ' + E.skipReasons(s).map(([k, v]) => `${k} ${v}`).join(', '),
+    ...E.runNotes(s, c),
     `Zinsen: ${s.ratesReal ? 'echte US-Zinsen (T-Bill 3 Monate)' : 'fest ' + c.r + ' %'} | Dividenden: ${s.benchDivs ? 'echt (Halten inkl. wieder angelegter Dividenden; Dividenden auf Aktien-Beine ' + f2(s.divIncome) + ')' : 'nicht berücksichtigt (Halten ohne Dividenden)'}`,
     'Ausstiegsgründe: ' + Object.entries(s.reasons).map(([k, v]) => `${k} ${v}`).join(', '),
     'Jahresrenditen (Strategie / Halten): ' + s.years.map(y => `${y.year}: ${p1(y.ret)} / ${p1(yb.get(y.year))}`).join('; '),
@@ -361,6 +364,12 @@ function auftrag(o) {
   out();
   out('## Drawdown in Stressfenstern (Strategie, in Klammern Kaufen & Halten)');
   for (const r of order) out(`- ${r.i} ${label(r.combo)}: ` + r.res.map(x => `${x.sym}: ${stressText(x)}`).join(' | '));
+  out('„keine Trades“ = im Fenster war keine Position offen (kein Risiko gemessen, z. B. weil das Kapital aufgebraucht war).');
+  out();
+  out('## Kapital aufgebraucht und Verfall trotz closeDte');
+  const notes = order.flatMap(r => r.res.map(x => [r, x, E.runNotes(x.r.stats, r.cfg)])).filter(([, , n]) => n.length);
+  for (const [r, x, n] of notes) out(`- ${r.i} ${x.sym}: ${n.join(' | ')}`);
+  if (!notes.length) out('Nichts zu melden: Das Kapital reichte immer, kein Verfall trotz closeDte.');
   out();
 
   if (!tops.length) {
@@ -395,7 +404,7 @@ function auftrag(o) {
       for (const s of sym0) {
         let x;
         try { x = run(s, cfg); } catch (e) { continue; }
-        per.push(`${s} ${x.from}–${x.to}: ${p1(x.cagr)} p.a. (Halten ${p1(x.bench.cagr)}), DD ${p1(x.maxDD)} (Halten ${p1(x.bench.maxDD)}), Sharpe ${f2(x.sharpe)} (Halten ${f2(x.bench.sharpe)}), ${x.trades} Trades`);
+        per.push(`${s} ${x.from}–${x.to}: ${p1(x.cagr)} p.a. (Halten ${p1(x.bench.cagr)}), DD ${x.trades ? p1(x.maxDD) : 'keine Trades'} (Halten ${p1(x.bench.maxDD)}), Sharpe ${x.trades ? f2(x.sharpe) : '–'} (Halten ${f2(x.bench.sharpe)}), ${x.trades} Trades` + (x.r.stats.capitalOut ? `, Kapital reicht ab ${x.r.stats.capitalOut.date} nicht mehr` : ''));
         if (x.cagr < 0) warn.push(`${s}: Verlust im Zeitraum ${x.from} bis ${x.to} (${p1(x.cagr)} p.a.).`);
       }
     }

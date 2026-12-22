@@ -364,3 +364,86 @@ test('Aktien-Bein mit sizing pct: Einheiten aus dem Kapitalbedarf inklusive Akti
   assert.strictEqual(klein.trades.length, 0);
   assert.ok(klein.stats.skippedMargin > 0);
 });
+
+// Tägliche Kette mit festen Verfällen (ein Bein-Raster im Abstand 5), Handelstage ohne die Feiertage in frei
+function festeVerfaelle(verfaelle, frei = []) {
+  const src = demo({ years: 2, seed: 8 });
+  const keep = src.dates.map((t, i) => i).filter(i => !frei.includes(E.fmtDate(src.dates[i])));
+  const data = { symbol: 'T', dates: keep.map(i => src.dates[i]), close: keep.map(i => src.close[i]) };
+  data.chain = data.dates.map((t, i) => {
+    const S = data.close[i], e = [];
+    for (const x of verfaelle) {
+      const T = (E.parseDate(x) - t) / E.DAY_MS / 365;
+      if (T <= 0 || T > 0.25) continue;
+      const rows = [];
+      for (let K = Math.ceil(S * 0.7 / 5) * 5; K <= S * 1.3; K += 5) {
+        const q = (o) => [Math.max(0, +(o.price - 0.05).toFixed(2)), +(o.price + 0.05).toFixed(2), 0.2, o.delta];
+        rows.push([K, ...q(E.bs('C', S, K, T, 0.03, 0, 0.2)), ...q(E.bs('P', S, K, T, 0.03, 0, 0.2))]);
+      }
+      e.push([x, rows]);
+    }
+    return { d: E.fmtDate(t), e };
+  }).filter(s => s.e.length);
+  return data;
+}
+const kurzPut = { legs: [{ kind: 'P', side: -1, qty: 1, mode: 'delta', value: 0.3 }], pricing: 'chain', fill: 'bidask', ivMode: 'fixed', ivFixed: 20, dte: 30, expiryFriday: false, pt: 0, sl: 0, cashInterest: false, startDate: '2026-04-01', endDate: '2026-07-31' };
+const ersterTrade = (data, x) => E.backtest(data, { ...kurzPut, ...x }).trades[0];
+
+test('closeDte > 0: Montagsverfall wird am Freitag geschlossen', () => {
+  const data = festeVerfaelle(['2026-05-04']); // Montag
+  const t = ersterTrade(data, { closeDte: 1 });
+  assert.deepStrictEqual([t.expiry, t.exit, t.reason, t.real], ['2026-05-04', '2026-05-01', 'DTE-Ausstieg', 'quote']);
+  // Freitagsverfall: weiter am Donnerstag
+  assert.strictEqual(ersterTrade(festeVerfaelle(['2026-05-08']), { closeDte: 1 }).exit, '2026-05-07');
+  // ohne Kette am Freitag: trotzdem nicht in den Verfall laufen
+  const ohne = festeVerfaelle(['2026-05-04']);
+  ohne.chain = ohne.chain.filter(s => s.d !== '2026-05-01');
+  const o = ersterTrade(ohne, { closeDte: 1 });
+  assert.deepStrictEqual([o.exit, o.reason, o.real], ['2026-05-01', 'DTE-Ausstieg', false]);
+});
+
+test('closeDte > 0: Verfall nach oder an einem Feiertag', () => {
+  // Montag 25.05.2026 frei, Verfall Dienstag → Freitag 22.05.
+  assert.strictEqual(ersterTrade(festeVerfaelle(['2026-05-26'], ['2026-05-25']), { closeDte: 1 }).exit, '2026-05-22');
+  // Verfall fällt selbst auf den freien Freitag → Donnerstag
+  assert.strictEqual(ersterTrade(festeVerfaelle(['2026-05-22'], ['2026-05-22']), { closeDte: 1 }).exit, '2026-05-21');
+  // Donnerstag frei, Verfall Freitag → Mittwoch
+  assert.strictEqual(ersterTrade(festeVerfaelle(['2026-05-22'], ['2026-05-21']), { closeDte: 1 }).exit, '2026-05-20');
+});
+
+test('closeDte 0 hält bis zum Verfall, closeDte 21 schließt wie bisher nach Kalendertagen', () => {
+  const data = festeVerfaelle(['2026-05-04']);
+  const v = ersterTrade(data, { closeDte: 0 });
+  assert.deepStrictEqual([v.exit, v.reason], ['2026-05-04', 'Verfall']);
+  assert.strictEqual(E.runNotes(E.backtest(data, { ...kurzPut, closeDte: 0 }).stats, { closeDte: 0 }).filter(n => /Verfall/.test(n)).length, 0);
+  const z = ersterTrade(data, { closeDte: 21 });
+  assert.deepStrictEqual([z.exit, z.reason], ['2026-04-13', 'DTE-Ausstieg']); // genau 21 Tage vorher
+});
+
+test('closeDte bei Calendars: das kürzeste Bein zählt', () => {
+  const data = festeVerfaelle(['2026-05-04', '2026-06-01']);
+  const t = ersterTrade(data, { closeDte: 1, legs: [{ kind: 'C', side: -1, qty: 1, mode: 'delta', value: 0.5 }, { kind: 'C', side: 1, qty: 1, mode: 'width', value: 0, ref: 1, dte: 60 }] });
+  assert.strictEqual(t.legs[1].expiry, '2026-06-01');
+  assert.deepStrictEqual([t.expiry, t.exit, t.reason], ['2026-05-04', '2026-05-01', 'DTE-Ausstieg']);
+});
+
+test('Einstieg am letzten Handelstag vor dem Verfall wird als Verfall trotz closeDte gemeldet', () => {
+  const data = festeVerfaelle(['2026-05-04']);
+  const r = E.backtest(data, { ...kurzPut, closeDte: 1, startDate: '2026-05-01' });
+  assert.deepStrictEqual([r.trades[0].entry, r.trades[0].reason], ['2026-05-01', 'Verfall']);
+  assert.strictEqual(r.stats.expiredLate, 1);
+  assert.match(E.runNotes(r.stats, r.cfg).join(), /Verfall trotz closeDte 1: 1 Trades – Einstieg erst am letzten Handelstag vor dem Verfall 1$/);
+});
+
+test('capitalOut: Datum, ab dem das Kapital nicht mehr reicht', () => {
+  const data = festeVerfaelle(['2026-05-04', '2026-06-01', '2026-06-29', '2026-07-27', '2026-08-24']);
+  const arm = E.backtest(data, { ...kurzPut, closeDte: 1, capital: 100 });
+  assert.strictEqual(arm.trades.length, 0);
+  assert.deepStrictEqual(arm.stats.capitalOut, { date: '2026-04-01', equity: 100 });
+  assert.match(E.runNotes(arm.stats, arm.cfg)[0], /^Kapital reicht ab 2026-04-01 nicht mehr/);
+  // nur durch offene Positionen gebundenes Kapital zählt nicht als aufgebraucht
+  const K = E.backtest(data, { ...kurzPut, closeDte: 1, capital: 1e6 }).trades[0].margin;
+  const voll = E.backtest(data, { ...kurzPut, closeDte: 1, capital: K * 1.5, maxPos: 3 });
+  assert.ok(voll.trades.length > 0 && voll.stats.skippedMargin > 0);
+  assert.strictEqual(voll.stats.capitalOut, null);
+});
